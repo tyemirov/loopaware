@@ -67,13 +67,11 @@ After validation, core mobile state and UI code must use domain values, not raw 
 
 ## Testing And Validation
 
-- Apply the proportional test sequence in `.mprlab/POLICY.md`. Use integration tests for the changed public contract.
-- Use dependency injection for integration scenarios that are difficult to reproduce.
-- Keep the product logic under test real.
-- Prefer tests through mobile entrypoints, mobile backend clients, config validators, and app-flow harnesses.
+- Apply the test pyramid in `.mprlab/POLICY.md`.
+- Select a one-off integration check through the relevant mobile entry point, backend client, or app-flow harness when the task needs platform or component evidence.
 - Use `.mprlab/POLICY.md` for validation.
 - During the change, run the smallest mobile target that validates the changed contract.
-- Validate auth, deep links, purchases, secure storage, notification permissions, and API contract parsing at their boundaries.
+- Select boundary evidence for auth, deep links, purchases, secure storage, notification permissions, or API contract parsing when the changed behavior depends on the real platform or protocol.
 - When touching iOS or Android generated/native projects, run the platform-specific prepare/build command documented by the repo.
 - Use simulator, emulator, or automated-browser results as sufficient device acceptance. Report production operations separately from code and device validation.
 

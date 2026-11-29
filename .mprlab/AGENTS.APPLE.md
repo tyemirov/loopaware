@@ -101,7 +101,7 @@ An ignored environment file does not arrive with a Git clone.
 
 ## Validation
 
-Use `.mprlab/POLICY.md` for integration tests and final validation.
+Use `.mprlab/POLICY.md` for unit tests and final validation. Select a separate native check when the task needs native boundary evidence.
 Controlled native tools prove the shared command contract.
 A successful local build with actual Apple signing inputs proves native signing for that application.
 A verified store record proves submission of the selected artifact.

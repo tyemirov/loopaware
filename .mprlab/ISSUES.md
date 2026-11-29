@@ -4002,6 +4002,13 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I067] Simplify the mobile site picker.
+  The horizontal strip shows the site name, origin, and role. Wider cards adapt to the system text size. The selected card stays highlighted, and the dashboard tabs take the place of the duplicate header. Each chevron appears only while the strip can scroll in that direction.
+  The app-flow regressions reproduced the duplicate name and verified the measured scroll boundaries, filtering, selection restoration, and increased card width at larger text sizes. An iPhone SE simulator running iOS 27 verified swipes at both ends and in the middle, selection and filtering, and the restored selection in Dark mode with accessibility text sizing.
+  `make mobile-check` passed, including all 114 app-flow scenarios and the mobile API and type checks.
+  Final `make ci` passed with Java 21 and Gateway v9.1.0, including all 496 browser and API integration scenarios.
+  Changed files include `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `docs/dashboard.md`, and `.mprlab/ISSUES.md`.
+
 - [x] [I065] Show recorded portfolio visits and unique visitors with graph hover values.
   Keep the Visits and Unique legend and numeric totals. Sum recorded detailed-site unique visitors, with daily-count sites contributing zero to portfolio totals, daily trends, and site rows. Show the exact date and counts when hovering over the plot.
   Update the canonical report API, repository-owned consumers, documentation, and public contract tests together. Keep individual daily-count collection semantics and authorization intact.
