@@ -480,6 +480,67 @@ for (const [action, tab, heading, detail] of [
   assert(!app.buttonLabels().some(label => label.startsWith("View ")));
 });
 
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`${platform} selects a site in the strip without a duplicate card`, {
+  initialSession: true, multipleSites: true, platform,
+}, async app => {
+  assert.equal(app.text().match(/Aggregate site/g)?.length, 1);
+  assert(app.selected("Aggregate site"));
+  assert.match(app.buttonText("Aggregate site"), /https:\/\/example\.com.*Admin/);
+
+  await app.press("Other site");
+  assert(app.selected("Other site"));
+  assert(!app.selected("Aggregate site"));
+  assert.equal(app.text().match(/Other site/g)?.length, 1);
+  assert.match(app.buttonText("Other site"), /https:\/\/other\.example.*Team member/);
+  assert.match(app.text(), /Requests 23/);
+});
+
+await scenario("site strip chevrons track scroll edges, resizing, and filtering", { initialSession: true, multipleSites: true }, async app => {
+  await app.layoutSiteStrip(320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["right"]);
+  await app.scrollSiteStrip(28, 320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["left", "right"]);
+  await app.scrollSiteStrip(58, 320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["left"]);
+  await app.scrollSiteStrip(66, 320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["left"], "overscroll does not reveal a right chevron");
+  await app.scrollSiteStrip(-8, 320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["right"], "overscroll does not reveal a left chevron");
+
+  await app.layoutSiteStrip(400, 378);
+  assert.deepEqual(app.siteStripChevrons(), []);
+  await app.layoutSiteStrip(320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["right"]);
+  await app.scrollSiteStrip(58, 320, 378);
+  await app.press("Other site");
+  assert.deepEqual(app.siteStripChevrons(), ["left"], "selecting the visible card keeps the scroll position");
+
+  await app.press("Find sites");
+  await app.type("Filter sites", "other");
+  await app.layoutSiteStrip(320, 184);
+  assert.deepEqual(app.siteStripChevrons(), []);
+  await app.type("Filter sites", "nothing-matches");
+  assert.deepEqual(app.siteStripChevrons(), []);
+  assert.match(app.text(), /Requests 23/);
+
+  await app.press("Clear site filter");
+  await app.layoutSiteStrip(320, 378);
+  assert.deepEqual(app.siteStripChevrons(), ["left"], "the selected card is revealed when it returns to the strip");
+  await app.remount();
+  await app.layoutSiteStrip(320, 378);
+  assert(app.selected("Other site"));
+  assert.deepEqual(app.siteStripChevrons(), ["left"], "the restored selection is visible");
+});
+
+await scenario("site cards grow with text size and fit the strip viewport", { initialSession: true, multipleSites: true, fontScale: 2 }, async app => {
+  await app.layoutSiteStrip(320, 650);
+  assert.equal(app.siteCardWidth("Aggregate site"), 320);
+  assert.deepEqual(app.siteStripChevrons(), ["right"]);
+  await app.press("Other site");
+  assert(app.selected("Other site"));
+  assert.deepEqual(app.siteStripChevrons(), ["left"]);
+});
+
 for (const platform of ["ios", "android"]) await scenario(`${platform} site filter matches names and origins while preserving selection`, {
   initialSession:true, multipleSites:true, platform:/** @type {"ios"|"android"} */(platform),
 }, async app => {
@@ -532,8 +593,9 @@ await scenario("site filter derives matches from updated sites without changing 
 await scenario("site filter clears when the authenticated dashboard is replaced", {initialSession:true,multipleSites:true}, async app => {
   await app.press("Find sites"); await app.type("Filter sites","other");
   await app.press("Account menu"); await app.press("Settings"); await app.press("Sign out"); await app.signIn();
+  await app.waitFor(() => app.buttonLabels().includes("Aggregate site"));
   assert.equal(app.inputValue("Filter sites"),null); assert(!app.expanded("Find sites"));
-  assert(app.buttonLabels().includes("Aggregate site")); assert(app.buttonLabels().includes("Other site"));
+  assert(app.buttonLabels().includes("Other site"));
 });
 
 const intervalChoices = [["All", "all", 40], ["30d", "30days", 30], ["7d", "7days", 7], ["1d", "1day", 1]];
@@ -941,10 +1003,20 @@ await scenario("site favicons retry on foreground return and reset across accoun
 
 console.log(`${scenarioCount} mobile app flow checks passed`);
 
+
+/**
+ * @typedef {{
+ *   siteCardWidth: (label: string) => number,
+ *   siteStripChevrons: () => string[],
+ *   layoutSiteStrip: (viewportWidth: number, contentWidth: number) => Promise<void>,
+ *   scrollSiteStrip: (x: number, viewportWidth: number, contentWidth: number) => Promise<void>,
+ * }} SiteStripHarness
+ */
+
 /**
  * @param {string} name
  * @param {{ initialSession: boolean, portfolioReport?: import("../src/types").VisibleTrafficReport, fontScale?: number, locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
- * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string }) => Promise<void>} check
+ * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
  */
 async function scenario(name, options, check) {
   let authenticated = options.initialSession;
@@ -1117,6 +1189,12 @@ async function scenario(name, options, check) {
     function findButton(label) {
       return tree().root.findAll(node => String(node.type) === "Pressable" && (node.props.accessibilityLabel === label || textContent(node.props.children).includes(label)))[0];
     }
+    function siteStrip() {
+      const strip = tree().root.findAll(node => String(node.type) === "ScrollView" && node.props.horizontal
+        && node.findAll(child => String(child.type) === "Pressable" && child.props.accessibilityRole === "button").length > 0)[0];
+      assert(strip, `${name}: horizontal site strip`);
+      return strip;
+    }
     /** @param {string} label @param {"idle" | "heldResponse"} waitFor @param {{locationX:number,locationY:number}} [touch] */
     async function press(label, waitFor = "idle", touch) {
       deferred = waitFor === "heldResponse" || Boolean(options.deferPortfolio && label === "Statistics" && !requests.includes("/api/reports/traffic/portfolio"));
@@ -1183,6 +1261,29 @@ async function scenario(name, options, check) {
       siteIcon(label) { return findButton(label)?.findAll(node => String(node.type) === "FaviconImage")[0]?.props.source?.uri ?? null; },
       siteIconDecorative(label) { return findButton(label)?.findAll(node => String(node.type) === "FaviconImage")[0]?.props.accessible === false; },
       async siteIconError(label) { await waitFor(() => Boolean(findButton(label)?.findAll(node => String(node.type) === "FaviconImage")[0])); const icon = findButton(label)?.findAll(node => String(node.type) === "FaviconImage")[0]; assert(icon); await act(async () => icon.props.onError()); await settle(); },
+      siteCardWidth(label) {
+        const button = findButton(label);
+        assert(button, `${name}: ${label}`);
+        return Object.assign({}, ...button.props.style).width;
+      },
+      siteStripChevrons() {
+        return ["left", "right"].filter(direction => tree().root.findAll(node => node.props.testID === `site-strip-${direction}`).length > 0);
+      },
+      async layoutSiteStrip(viewportWidth, contentWidth) {
+        const strip = siteStrip();
+        assert.equal(typeof strip.props.onLayout, "function", "the strip measures its viewport");
+        assert.equal(typeof strip.props.onContentSizeChange, "function", "the strip measures its content");
+        await act(async () => {
+          strip.props.onLayout({ nativeEvent: { layout: { width: viewportWidth } } });
+          strip.props.onContentSizeChange(contentWidth, 82);
+        });
+      },
+      async scrollSiteStrip(x, viewportWidth, contentWidth) {
+        const strip = siteStrip();
+        await act(async () => strip.props.onScroll({ nativeEvent: {
+          contentOffset: { x, y: 0 }, layoutMeasurement: { width: viewportWidth }, contentSize: { width: contentWidth },
+        } }));
+      },
       siteFilterInline() {
         const input = tree().root.findAll(node => String(node.type) === "TextInput" && node.props.accessibilityLabel === "Filter sites")[0];
         const row = input?.parent?.parent;
@@ -1281,7 +1382,7 @@ async function scenario(name, options, check) {
       if (predicate()) return;
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     }
-    assert(predicate(), `${name}: expected image state did not arrive`);
+    assert(predicate(), `${name}: expected UI state did not arrive`);
   }
 
   async function settle() {
