@@ -35,10 +35,13 @@ An explicit tab choice remains selected during background updates and when retur
 
 ## Mobile site cards
 
-Each site card shows its collected favicon to the left of the name.
-The icon is 16 pixels wide and stays inside the current card dimensions.
-The role stays on its current line.
-The mobile client loads the stored image through the authenticated API.
+Swipe the horizontal strip to browse site cards. A chevron appears on each side that has more room to scroll.
+Select a card to highlight it and open that site's dashboard below the strip.
+The strip brings the selected card into view when the dashboard opens.
+
+Each site card shows the site name, allowed origin, and access role.
+Cards widen at larger text sizes up to the width of the strip.
+The 16-pixel favicon appears to the left of the name. The mobile client loads it through the authenticated API.
 
 It loads up to four site images at a time and cancels obsolete requests.
 Images load again when the app returns to the foreground.
