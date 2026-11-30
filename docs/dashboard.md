@@ -36,6 +36,7 @@ An explicit tab choice remains selected during background updates and when retur
 ## Mobile site cards
 
 Swipe the horizontal strip to browse site cards. A chevron appears on each side that has more room to scroll.
+The chevrons point toward the available scroll direction in both left-to-right and right-to-left layouts.
 Select a card to highlight it and open that site's dashboard below the strip.
 The strip brings the selected card into view when the dashboard opens.
 
@@ -57,6 +58,7 @@ Matches update automatically without regard to letter case, including secondary 
 
 An empty field shows all authorized site cards. A query without matches shows an explicit empty state.
 The filter preserves the selected site and its dashboard when its card is hidden.
+The selected site's name appears above the dashboard tabs while the filter hides its card.
 
 Use the clear control to restore all cards and keep the field active.
 Select a matching site card to open its dashboard and dismiss the keyboard.
