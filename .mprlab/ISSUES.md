@@ -4007,6 +4007,10 @@ Pull request delivery remains separate.
   The app-flow regressions reproduced the duplicate name and verified the measured scroll boundaries, filtering, selection restoration, and increased card width at larger text sizes. An iPhone SE simulator running iOS 27 verified swipes at both ends and in the middle, selection and filtering, and the restored selection in Dark mode with accessibility text sizing.
   `make mobile-check` passed, including all 114 app-flow scenarios and the mobile API and type checks.
   Final `make ci` passed with Java 21 and Gateway v9.1.0, including all 496 browser and API integration scenarios.
+  Review follow-up keeps the active site name above the tabs while the filter hides its card. The strip reveals the selected card using its measured position and places the chevrons at the physical scroll edges. The restoration test asserts the native scroll request.
+  An iPhone SE simulator running iOS 27 in right-to-left mode verified both scroll edges, the middle of the strip, filtered and empty results, and restoration of the selected card after relaunch.
+  The review follow-up passed `make mobile-check`, including all 115 app-flow scenarios plus mobile API and type checks.
+  Full `make ci` passed again after the review fixes with Java 21 and Gateway v9.1.0, including all 496 browser and API integration scenarios.
   Changed files include `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `docs/dashboard.md`, and `.mprlab/ISSUES.md`.
 
 - [x] [I065] Show recorded portfolio visits and unique visitors with graph hover values.
