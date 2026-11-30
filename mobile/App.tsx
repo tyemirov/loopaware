@@ -13,6 +13,7 @@ import {
   Modal,
   type DimensionValue,
   type GestureResponderEvent,
+  I18nManager,
   Image,
   Keyboard,
   Pressable,
@@ -515,6 +516,7 @@ function SitesRail(props: SitePickerProps) {
   const searchButton = useRef<View>(null);
   const searchText = query.trim().toLowerCase();
   const matchingSites = props.sites.filter(site => site.name.toLowerCase().includes(searchText) || site.allowed_origin.toLowerCase().includes(searchText));
+  const hiddenSelection = props.sites.find(site => site.id === props.selectedSiteId && !matchingSites.includes(site));
   const closeFilter = () => {
     setFilterOpen(false);
     setQuery("");
@@ -549,6 +551,7 @@ function SitesRail(props: SitePickerProps) {
         </Pressable>
       </View>
       {matchingSites.length ? <SiteCardStrip {...props} sites={matchingSites} /> : <EmptyInline text="No sites match your filter." />}
+      {hiddenSelection ? <Text style={styles.helperText} accessibilityLiveRegion="polite">{`Viewing ${hiddenSelection.name}`}</Text> : null}
     </View>
   );
 }
@@ -556,54 +559,69 @@ function SitesRail(props: SitePickerProps) {
 function SiteCardStrip({ apiClient, sites, selectedSiteId, onSelectSite }: SitePickerProps) {
   const { styles } = useAppStyles();
   const { fontScale } = useWindowDimensions();
+  const isRTL = I18nManager.isRTL;
   const scroll = useRef<ScrollView>(null);
-  const offset = useRef(0);
+  const offset = useRef<number | null>(null);
+  const cardFrames = useRef(new Map<string, { x: number; width: number }>());
   const [viewportWidth, setViewportWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
-  const selectedIndex = sites.findIndex(site => site.id === selectedSiteId);
+  const visibleSelectionId = sites.find(site => site.id === selectedSiteId)?.id;
   const preferredCardWidth = Math.round(siteCardWidth * Math.max(1, fontScale));
   const cardWidth = Math.min(preferredCardWidth, viewportWidth || siteCardWidth);
   const maxOffset = viewportWidth > 0 ? Math.max(0, contentWidth - viewportWidth) : 0;
 
-  const updateOffset = useCallback((x: number) => {
-    offset.current = x;
+  const updateIndicators = useCallback((x: number) => {
     const position = Math.max(0, Math.min(x, maxOffset));
     setCanScrollLeft(position > siteScrollEdgeTolerance);
     setCanScrollRight(maxOffset - position > siteScrollEdgeTolerance);
   }, [maxOffset]);
 
-  useEffect(() => {
+  const revealSelection = useCallback(() => {
     if (viewportWidth === 0 || contentWidth === 0) return;
-    let target = offset.current;
-    if (selectedIndex >= 0) {
-      const start = selectedIndex * (cardWidth + siteCardGap);
-      target = Math.min(start, Math.max(target, start + cardWidth - viewportWidth));
-    }
+    const current = offset.current ?? (isRTL ? maxOffset : 0);
+    const frame = visibleSelectionId === undefined ? undefined : cardFrames.current.get(visibleSelectionId);
+    let target = frame ? Math.min(frame.x, Math.max(current, frame.x + frame.width - viewportWidth)) : current;
     target = Math.max(0, Math.min(target, maxOffset));
-    if (target !== offset.current) {
+    if (target !== current || (frame && offset.current === null)) {
       scroll.current?.scrollTo({ x: target, animated: false });
+      offset.current = target;
     }
-    updateOffset(target);
-  }, [cardWidth, contentWidth, maxOffset, selectedIndex, updateOffset, viewportWidth]);
+    updateIndicators(target);
+  }, [contentWidth, isRTL, maxOffset, updateIndicators, viewportWidth, visibleSelectionId]);
+  useEffect(revealSelection, [revealSelection]);
+
+  const leftChevron = canScrollLeft ? <View testID="site-strip-left" style={[styles.siteStripChevron, styles.siteStripChevronLeft]} /> : null;
+  const rightChevron = canScrollRight ? <View testID="site-strip-right" style={[styles.siteStripChevron, styles.siteStripChevronRight]} /> : null;
 
   return (
     <View style={styles.siteStrip}>
       <View style={styles.siteStripGutter} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {canScrollLeft ? <View testID="site-strip-left" style={[styles.siteStripChevron, styles.siteStripChevronLeft]} /> : null}
+        {isRTL ? rightChevron : leftChevron}
       </View>
       <ScrollView ref={scroll} horizontal style={styles.siteStripScroll} contentContainerStyle={styles.siteStripCards}
         keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
         onLayout={event => setViewportWidth(event.nativeEvent.layout.width)}
         onContentSizeChange={setContentWidth}
-        onScroll={event => updateOffset(event.nativeEvent.contentOffset.x)}>
-        {sites.map((site, index) => {
-          const selected = index === selectedIndex;
+        onScroll={event => {
+          const x = event.nativeEvent.contentOffset.x;
+          offset.current = x;
+          updateIndicators(x);
+        }}>
+        {sites.map(site => {
+          const selected = site.id === visibleSelectionId;
           const role = sentenceCase(site.access_role);
           return (
             <Pressable key={site.id} accessibilityRole="button" accessibilityLabel={site.name} accessibilityState={{ selected }}
               accessibilityValue={{ text: `${site.allowed_origin}, ${role}` }}
+              onLayout={event => {
+                const { x, width } = event.nativeEvent.layout;
+                const previous = cardFrames.current.get(site.id);
+                if (previous?.x === x && previous.width === width) return;
+                cardFrames.current.set(site.id, { x, width });
+                if (selected) revealSelection();
+              }}
               style={[styles.siteChip, { width: cardWidth }, selected && styles.siteChipSelected]} onPress={() => { Keyboard.dismiss(); onSelectSite(site); }}>
               <SiteBadgeTitle key={`${site.id}:${site.favicon_url}`} site={site} selected={selected} apiClient={apiClient} />
               <Text style={styles.siteChipOrigin} numberOfLines={1}>{site.allowed_origin}</Text>
@@ -613,7 +631,7 @@ function SiteCardStrip({ apiClient, sites, selectedSiteId, onSelectSite }: SiteP
         })}
       </ScrollView>
       <View style={styles.siteStripGutter} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {canScrollRight ? <View testID="site-strip-right" style={[styles.siteStripChevron, styles.siteStripChevronRight]} /> : null}
+        {isRTL ? leftChevron : rightChevron}
       </View>
     </View>
   );

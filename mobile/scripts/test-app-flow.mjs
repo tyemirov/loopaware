@@ -496,7 +496,11 @@ for (const platform of /** @type {const} */ (["ios", "android"])) await scenario
 });
 
 await scenario("site strip chevrons track scroll edges, resizing, and filtering", { initialSession: true, multipleSites: true }, async app => {
-  await app.layoutSiteStrip(320, 378);
+  const cards = [
+    { label: "Aggregate site", x: 0, width: 184 },
+    { label: "Other site", x: 194, width: 184 },
+  ];
+  await app.layoutSiteStrip(320, 378, cards);
   assert.deepEqual(app.siteStripChevrons(), ["right"]);
   await app.scrollSiteStrip(28, 320, 378);
   assert.deepEqual(app.siteStripChevrons(), ["left", "right"]);
@@ -517,23 +521,28 @@ await scenario("site strip chevrons track scroll edges, resizing, and filtering"
 
   await app.press("Find sites");
   await app.type("Filter sites", "other");
-  await app.layoutSiteStrip(320, 184);
+  await app.layoutSiteStrip(320, 184, [{ label: "Other site", x: 0, width: 184 }]);
   assert.deepEqual(app.siteStripChevrons(), []);
   await app.type("Filter sites", "nothing-matches");
   assert.deepEqual(app.siteStripChevrons(), []);
   assert.match(app.text(), /Requests 23/);
 
   await app.press("Clear site filter");
-  await app.layoutSiteStrip(320, 378);
+  await app.layoutSiteStrip(320, 378, cards);
   assert.deepEqual(app.siteStripChevrons(), ["left"], "the selected card is revealed when it returns to the strip");
+  const scrollCount = app.siteStripScrollRequests().length;
   await app.remount();
-  await app.layoutSiteStrip(320, 378);
+  await app.layoutSiteStrip(320, 378, cards);
   assert(app.selected("Other site"));
+  assert.deepEqual(app.siteStripScrollRequests().slice(scrollCount), [{ x: 58, animated: false }]);
   assert.deepEqual(app.siteStripChevrons(), ["left"], "the restored selection is visible");
 });
 
 await scenario("site cards grow with text size and fit the strip viewport", { initialSession: true, multipleSites: true, fontScale: 2 }, async app => {
-  await app.layoutSiteStrip(320, 650);
+  await app.layoutSiteStrip(320, 650, [
+    { label: "Aggregate site", x: 0, width: 320 },
+    { label: "Other site", x: 330, width: 320 },
+  ]);
   assert.equal(app.siteCardWidth("Aggregate site"), 320);
   assert.deepEqual(app.siteStripChevrons(), ["right"]);
   await app.press("Other site");
@@ -555,17 +564,21 @@ for (const platform of ["ios", "android"]) await scenario(`${platform} site filt
   assert(app.buttonLabels().includes("Aggregate site")); assert(!app.buttonLabels().includes("Other site"));
   await app.type("Filter sites", "OTHER.EXAMPLE");
   assert(!app.buttonLabels().includes("Aggregate site")); assert(app.buttonLabels().includes("Other site"));
+  assert.match(app.text(), /Viewing Aggregate site/);
   assert.match(app.text(), /Requests 12/);
   await app.type("Filter sites", "nothing-matches");
   assert.match(app.text(), /No sites match/); assert.match(app.text(), /Requests 12/);
+  assert.match(app.text(), /Viewing Aggregate site/);
   assert(app.expanded("Find sites")); assert.equal(app.requests.length,requestCount);
   await app.press("Clear site filter");
   assert.equal(app.inputValue("Filter sites"), ""); assert.equal(app.focused(), "search:Filter sites");
   assert(app.buttonLabels().includes("Aggregate site")); assert(app.buttonLabels().includes("Other site"));
+  assert.doesNotMatch(app.text(), /Viewing Aggregate site/);
   await app.type("Filter sites", "other");
   const dismissed=app.keyboardDismissals();
   await app.press("Other site");
   assert.match(app.text(), /Requests 23/); assert.equal(app.inputValue("Filter sites"), "other");
+  assert.doesNotMatch(app.text(), /Viewing Other site/);
   assert.equal(app.keyboardDismissals(),dismissed+1);
   await app.press("Find sites");
   assert.equal(app.inputValue("Filter sites"), null); assert(!app.expanded("Find sites"));
@@ -573,6 +586,32 @@ for (const platform of ["ios", "android"]) await scenario(`${platform} site filt
   assert(app.buttonLabels().includes("Aggregate site")); assert(app.buttonLabels().includes("Other site"));
   await app.press("Find sites"); assert.equal(app.inputValue("Filter sites"), "");
 });
+
+await scenario("RTL site strip uses physical edges and restores a card at the left edge", {
+  initialSession: true, multipleSites: true, platform: "android", direction: "rtl",
+}, async app => {
+  const cards = [
+    { label: "Aggregate site", x: 194, width: 184 },
+    { label: "Other site", x: 0, width: 184 },
+  ];
+  await app.layoutSiteStrip(320, 378);
+  await app.scrollSiteStrip(58, 320, 378);
+  assert.deepEqual(app.siteStripGutters(), ["left", null]);
+  await app.scrollSiteStrip(22, 320, 378);
+  assert.deepEqual(app.siteStripGutters(), ["left", "right"]);
+  await app.scrollSiteStrip(0, 320, 378);
+  assert.deepEqual(app.siteStripGutters(), [null, "right"]);
+
+  await app.layoutSiteStrip(320, 378, cards);
+  await app.press("Other site");
+  const scrollCount = app.siteStripScrollRequests().length;
+  await app.remount();
+  await app.layoutSiteStrip(320, 378, cards);
+  assert(app.selected("Other site"));
+  assert.deepEqual(app.siteStripScrollRequests().slice(scrollCount), [{ x: 0, animated: false }]);
+  assert.deepEqual(app.siteStripGutters(), [null, "right"]);
+});
+
 for (const separator of [" ", ",", ";"]) await scenario(`site filter matches a secondary configured origin separated by ${JSON.stringify(separator)}`, {
   initialSession:true, siteList:() => [{...site,allowed_origin:`https://primary.example${separator}https://Second.Example:8443`}],
 }, async app => {
@@ -1003,19 +1042,23 @@ await scenario("site favicons retry on foreground return and reset across accoun
 
 console.log(`${scenarioCount} mobile app flow checks passed`);
 
+/** @typedef {{ label: string, x: number, width: number }} SiteCardFrame */
+/** @typedef {{ x: number, animated: boolean }} SiteStripScrollRequest */
 
 /**
  * @typedef {{
  *   siteCardWidth: (label: string) => number,
  *   siteStripChevrons: () => string[],
- *   layoutSiteStrip: (viewportWidth: number, contentWidth: number) => Promise<void>,
+ *   siteStripGutters: () => (string | null)[],
+ *   siteStripScrollRequests: () => SiteStripScrollRequest[],
+ *   layoutSiteStrip: (viewportWidth: number, contentWidth: number, cards?: SiteCardFrame[]) => Promise<void>,
  *   scrollSiteStrip: (x: number, viewportWidth: number, contentWidth: number) => Promise<void>,
  * }} SiteStripHarness
  */
 
 /**
  * @param {string} name
- * @param {{ initialSession: boolean, portfolioReport?: import("../src/types").VisibleTrafficReport, fontScale?: number, locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
+ * @param {{ initialSession: boolean, portfolioReport?: import("../src/types").VisibleTrafficReport, fontScale?: number, direction?: "ltr" | "rtl", locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
  * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
  */
 async function scenario(name, options, check) {
@@ -1030,7 +1073,7 @@ async function scenario(name, options, check) {
   let allocatedImageBlobs = 0;
   let closedImageBlobs = 0;
   /** @type {Device} */
-  const device = { fontScale: options.fontScale ?? 1, storage: new Map(), scheme: options.systemTheme ?? "light", listeners: new Set(), foreground: new Set(), readFailure: options.readFailure ?? false, writeFailure: options.storageFailure ?? false, holdWrites: options.holdWrites ?? false, pendingWrites: [], failFirstWrite: options.failFirstWrite ?? false, writeCount: 0, back: new Set(), platform:options.platform ?? "ios", tags:new Map(), focused:[], nativeOverride: null, keyboardDismissals: 0, appState: "active", imageReadFailure: avatarMode === "conversion" ? "callback" : avatarMode === "conversion-throw" ? "throw" : "none" };
+  const device = { direction: options.direction ?? "ltr", fontScale: options.fontScale ?? 1, storage: new Map(), scheme: options.systemTheme ?? "light", listeners: new Set(), foreground: new Set(), readFailure: options.readFailure ?? false, writeFailure: options.storageFailure ?? false, holdWrites: options.holdWrites ?? false, pendingWrites: [], failFirstWrite: options.failFirstWrite ?? false, writeCount: 0, back: new Set(), platform:options.platform ?? "ios", tags:new Map(), focused:[], nativeOverride: null, keyboardDismissals: 0, appState: "active", imageReadFailure: avatarMode === "conversion" ? "callback" : avatarMode === "conversion-throw" ? "throw" : "none" };
   if (options.storedTheme !== undefined) device.storage.set("loopaware.mobile.theme", options.storedTheme);
   const visibleSite = { ...site, traffic_profile: options.trafficProfile ?? "aggregate" };
   /** @type {string[]} */
@@ -1170,15 +1213,23 @@ async function scenario(name, options, check) {
   let prompt = async () => undefined;
   let completePrompt = () => {};
   const { App, assetLoads, runStatisticsSync } = loadApp(origin, fetcher, () => prompt(), device);
+  /** @type {SiteStripScrollRequest[]} */
+  const siteStripScrollRequests = [];
   /** @type {import("react-test-renderer").ReactTestRenderer | undefined} */
   let renderer;
   function tree() { assert(renderer); return renderer; }
   function createApp() {
     return create(React.createElement(App), { createNodeMock(element) {
       const tag=device.tags.size+1;
-      const props = /** @type {{accessibilityRole?:string,accessibilityLabel?:string,children?:React.ReactNode}} */ (element.props);
+      const props = /** @type {{accessibilityRole?:string,accessibilityLabel?:string,children?:React.ReactNode,horizontal?:boolean,keyboardShouldPersistTaps?:string}} */ (element.props);
       device.tags.set(tag, `${props.accessibilityRole ?? "text"}:${props.accessibilityLabel ?? textContent(props.children)}`);
-      return {tag,scrollTo(){},focus(){device.focused.push(`${props.accessibilityRole ?? "text"}:${props.accessibilityLabel ?? ""}`);}};
+      return {
+        tag,
+        scrollTo(/** @type {SiteStripScrollRequest} */ request) {
+          if (props.horizontal && props.keyboardShouldPersistTaps === "handled") siteStripScrollRequests.push(request);
+        },
+        focus() { device.focused.push(`${props.accessibilityRole ?? "text"}:${props.accessibilityLabel ?? ""}`); },
+      };
     } });
   }
   try {
@@ -1269,13 +1320,31 @@ async function scenario(name, options, check) {
       siteStripChevrons() {
         return ["left", "right"].filter(direction => tree().root.findAll(node => node.props.testID === `site-strip-${direction}`).length > 0);
       },
-      async layoutSiteStrip(viewportWidth, contentWidth) {
+      siteStripGutters() {
+        const row = siteStrip().parent;
+        assert(row);
+        const gutters = row.children.filter(child => typeof child !== "string")
+          .filter(child => child.props.pointerEvents === "none");
+        assert.equal(gutters.length, 2);
+        if (device.direction === "rtl") gutters.reverse();
+        return gutters.map(gutter => {
+          const indicator = gutter.findAll(node => ["site-strip-left", "site-strip-right"].includes(node.props.testID))[0];
+          return indicator?.props.testID.slice("site-strip-".length) ?? null;
+        });
+      },
+      siteStripScrollRequests() { return siteStripScrollRequests; },
+      async layoutSiteStrip(viewportWidth, contentWidth, cards = []) {
         const strip = siteStrip();
         assert.equal(typeof strip.props.onLayout, "function", "the strip measures its viewport");
         assert.equal(typeof strip.props.onContentSizeChange, "function", "the strip measures its content");
         await act(async () => {
           strip.props.onLayout({ nativeEvent: { layout: { width: viewportWidth } } });
           strip.props.onContentSizeChange(contentWidth, 82);
+          for (const { label, x, width } of cards) {
+            const card = findButton(label);
+            assert(card, `${name}: ${label}`);
+            card.props.onLayout({ nativeEvent: { layout: { x, width, y: 0, height: 82 } } });
+          }
         });
       },
       async scrollSiteStrip(x, viewportWidth, contentWidth) {
@@ -1407,7 +1476,7 @@ function textContent(node) {
   return textContent(element.children ?? element.props?.children);
 }
 
-/** @typedef {{fontScale:number,storage: Map<string,string>, scheme: "light"|"dark", listeners: Set<()=>void>, foreground: Set<()=>void>, readFailure:boolean,writeFailure:boolean,holdWrites:boolean,pendingWrites:Array<()=>void>,failFirstWrite:boolean,writeCount:number,back:Set<()=>boolean>,platform:"ios"|"android",tags:Map<number,string>,focused:string[], nativeOverride:"light"|"dark"|null,keyboardDismissals:number,appState:"active"|"background",imageReadFailure:"none"|"callback"|"throw"}} Device */
+/** @typedef {{direction:"ltr"|"rtl",fontScale:number,storage: Map<string,string>, scheme: "light"|"dark", listeners: Set<()=>void>, foreground: Set<()=>void>, readFailure:boolean,writeFailure:boolean,holdWrites:boolean,pendingWrites:Array<()=>void>,failFirstWrite:boolean,writeCount:number,back:Set<()=>boolean>,platform:"ios"|"android",tags:Map<number,string>,focused:string[], nativeOverride:"light"|"dark"|null,keyboardDismissals:number,appState:"active"|"background",imageReadFailure:"none"|"callback"|"throw"}} Device */
 /** @param {string} origin @param {typeof fetch} fetcher @param {() => Promise<unknown>} prompt @param {Device} device */
 function loadApp(origin, fetcher, prompt, device) {
   let assetLoadCount = 0;
@@ -1434,7 +1503,7 @@ function loadApp(origin, fetcher, prompt, device) {
   const mocks = {
     "./assets/icon.png": 1,
     "./assets/bootstrap-house.svg": 2,
-    "react-native": { ...Object.fromEntries(nativeComponents.map(name => [name, name])), Platform: { OS: device.platform }, useWindowDimensions: () => ({ width: 375, height: 667, scale: 2, fontScale: device.fontScale }), Keyboard: {dismiss(){device.keyboardDismissals++;}},
+    "react-native": { ...Object.fromEntries(nativeComponents.map(name => [name, name])), Platform: { OS: device.platform }, I18nManager: { isRTL: device.direction === "rtl" }, useWindowDimensions: () => ({ width: 375, height: 667, scale: 2, fontScale: device.fontScale }), Keyboard: {dismiss(){device.keyboardDismissals++;}},
       AccessibilityInfo: { setAccessibilityFocus: (/** @type {number} */ tag) => { const label=device.tags.get(tag); assert(label); device.focused.push(label); } },
       findNodeHandle: (/** @type {{tag:number}|null} */ node) => node?.tag ?? null,
       Modal: NativeModal,
