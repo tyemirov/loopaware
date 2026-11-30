@@ -90,6 +90,10 @@ The report shows traffic for all sites that the account can view, including team
 Global administrators see all sites.
 Statistics remains available when the selected site has no dashboard data.
 
+The `All-sites traffic` section shows Visitors, Visits, and Sites in one summary row when space allows.
+Each site row shows the site name on the left and its visit and unique visitor counts on the right.
+When larger text needs more room, the summary totals and the contents of each site row stack to use the full width.
+
 Select a site row to open that site's overview. The traffic interval remains selected.
 Select the Bootstrap house icon left of the avatar to open the previous site and tab.
 Daily-count sites show accepted requests and do not collect visitor identifiers.
