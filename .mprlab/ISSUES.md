@@ -4008,11 +4008,14 @@ Pull request delivery remains separate.
 ## Improvements
 
 - [x] [I068] Compact the mobile Statistics screen.
-  Lead with All-sites traffic. Show Visitors, Visits, and Sites in one summary row at standard text sizes.
+  Lead with All-sites traffic. Show Visitors, Visits, and Sites in one summary row when the cards and their counts fit at the current text size.
   Put each site name beside its right-aligned visit and unique visitor counts. Keep the heading and counts accessible at larger text sizes.
   The report heading receives accessibility focus on entry. Each site row exposes both counts to screen readers. When larger text needs more room, the totals and site row contents use the full width.
   Validation: App-flow regressions reproduced the old heading and the cramped large-text rows. `make mobile-check` passed with 116 app-flow scenarios, API checks, and TypeScript checks. An iPhone SE simulator running iOS 27.0 verified the three-column summary and aligned rows at standard text size in Dark mode. In Light mode, a live switch to the largest accessibility text size preserved the heading, all totals, scrolling, and navigation from a site row.
   Final `make ci` passed, including all 496 browser and API integration scenarios.
+  The review follow-up uses native text width and available card width to keep larger totals readable. The app-flow regression checks a live count increase and returns the summary to one row when more width is available.
+  All 117 mobile app-flow checks and TypeScript checks passed. On a 375-point iPhone SE simulator running iOS 27.0, an automatic refresh from `1,624` to `100,000` stacked the summary without splitting the count. The site row stayed aligned.
+  Final `make ci` passed after the review follow-up, including all 496 browser and API integration scenarios.
   Files: `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `docs/dashboard.md`, and this tracker.
 
 - [x] [I067] Simplify the mobile site picker.
