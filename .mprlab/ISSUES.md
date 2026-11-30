@@ -38,6 +38,11 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [ ] [B180] Keep mobile app header controls clear at the largest text size.
+  On the 375-point iPhone SE simulator running iOS 27.0, select the largest accessibility text size and open the dashboard or Statistics.
+  The LoopAware wordmark overlaps the Statistics or Dashboard icon, and the account avatar initial clips inside its button.
+  Keep the wordmark and both header controls legible at the largest text size.
+
 - [x] [B179] (P1) Make dashboard label tests independent of shard order.
   Evidence: PR #442 run `44814058618`, Integration 2/3 job `136557693785`, times out waiting for a selected site in its first label test. The failing spec created no site and depended on data from earlier specs in the unsharded suite. Matrix fail-fast cancels the other jobs, then the aggregate test gate fails.
   Requirements: Create the label spec's required site through the public API and verify it against a fresh integration database.
@@ -4001,6 +4006,14 @@ Pull request delivery remains separate.
   `web/terms/index.html`, and `web/app/index.html`.
 
 ## Improvements
+
+- [x] [I068] Compact the mobile Statistics screen.
+  Lead with All-sites traffic. Show Visitors, Visits, and Sites in one summary row at standard text sizes.
+  Put each site name beside its right-aligned visit and unique visitor counts. Keep the heading and counts accessible at larger text sizes.
+  The report heading receives accessibility focus on entry. Each site row exposes both counts to screen readers. When larger text needs more room, the totals and site row contents use the full width.
+  Validation: App-flow regressions reproduced the old heading and the cramped large-text rows. `make mobile-check` passed with 116 app-flow scenarios, API checks, and TypeScript checks. An iPhone SE simulator running iOS 27.0 verified the three-column summary and aligned rows at standard text size in Dark mode. In Light mode, a live switch to the largest accessibility text size preserved the heading, all totals, scrolling, and navigation from a site row.
+  Final `make ci` passed, including all 496 browser and API integration scenarios.
+  Files: `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `docs/dashboard.md`, and this tracker.
 
 - [x] [I067] Simplify the mobile site picker.
   The horizontal strip shows the site name, origin, and role. Wider cards adapt to the system text size. The selected card stays highlighted, and the dashboard tabs take the place of the duplicate header. Each chevron appears only while the strip can scroll in that direction.
