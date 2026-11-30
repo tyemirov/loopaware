@@ -13,6 +13,7 @@ import {
   Modal,
   type DimensionValue,
   type GestureResponderEvent,
+  I18nManager,
   Image,
   Keyboard,
   Pressable,
@@ -69,10 +70,14 @@ const siteFilterTextSize = 14;
 const siteFilterLineHeight = 20;
 const siteFilterVerticalPadding = 8;
 const siteFilterTouchSize = 44;
+const siteCardWidth = 184;
+const siteCardGap = 10;
+const siteScrollEdgeTolerance = 0.5;
 type HeadingFocus = { requested: boolean; onFocused: () => void };
 type TrafficMeasure = "unique_visitors" | "requests";
 type StatItem = { label: string; value: string; detail?: string };
 type OverviewStatItem = StatItem & { destination: DashboardTab; actionLabel: string };
+type SitePickerProps = { apiClient: LoopAwareApiClient; sites: Site[]; selectedSiteId: string | null; onSelectSite: (site: Site) => void };
 
 export default function App() {
   return <ThemeProvider><AppContent /></ThemeProvider>;
@@ -341,30 +346,27 @@ function AppContent() {
             {theme.error ? <StatusBanner message={theme.error} /> : null}
             {sites ? <SitesRail key={account!.email} apiClient={apiClient} sites={sites} selectedSiteId={selectedSiteId} onSelectSite={handleSelectSite} /> : null}
             {selectedSite ? (
-              <>
-                <SelectedSiteHeader site={selectedSite} />
-                {selectedSiteDashboard ? (
-                  <>
-                    <View onLayout={event => { tabBarTop.current = event.nativeEvent.layout.y; }}>
-                      <TabBar activeTab={activeTab} onChange={tab => { setOverviewDestination(null); setActiveTab(tab); }} />
-                    </View>
-                    {busy ? <InlineLoading /> : null}
-                    <DashboardTabContent
-                      activeTab={activeTab}
-                      interval={trafficInterval}
-                      onIntervalChange={handleSelectInterval}
-                      site={selectedSite}
-                      siteDashboard={selectedSiteDashboard}
-                      onNavigate={openOverviewTab}
-                      headingFocus={{ requested: overviewDestination === activeTab, onFocused: () => setOverviewDestination(null) }}
-                    />
-                  </>
-                ) : busy ? (
-                  <InlineLoading />
-                ) : (
-                  <EmptyState title="Site unavailable" detail="This site's dashboard data could not be loaded." />
-                )}
-              </>
+              selectedSiteDashboard ? (
+                <>
+                  <View onLayout={event => { tabBarTop.current = event.nativeEvent.layout.y; }}>
+                    <TabBar activeTab={activeTab} onChange={tab => { setOverviewDestination(null); setActiveTab(tab); }} />
+                  </View>
+                  {busy ? <InlineLoading /> : null}
+                  <DashboardTabContent
+                    activeTab={activeTab}
+                    interval={trafficInterval}
+                    onIntervalChange={handleSelectInterval}
+                    site={selectedSite}
+                    siteDashboard={selectedSiteDashboard}
+                    onNavigate={openOverviewTab}
+                    headingFocus={{ requested: overviewDestination === activeTab, onFocused: () => setOverviewDestination(null) }}
+                  />
+                </>
+              ) : busy ? (
+                <InlineLoading />
+              ) : (
+                <EmptyState title="Site unavailable" detail="This site's dashboard data could not be loaded." />
+              )
             ) : sites === null ? (
               busy ? <InlineLoading /> : <EmptyState title="Sites unavailable" detail="Your sites could not be loaded." />
             ) : (
@@ -505,7 +507,7 @@ function AvatarImage(props: { email: string; uri?: string }) {
   );
 }
 
-function SitesRail(props: { apiClient: LoopAwareApiClient; sites: Site[]; selectedSiteId: string | null; onSelectSite: (site: Site) => void }) {
+function SitesRail(props: SitePickerProps) {
   const { styles, colors } = useAppStyles();
   const { fontScale } = useWindowDimensions();
   const [filterOpen, setFilterOpen] = useState(false);
@@ -514,6 +516,7 @@ function SitesRail(props: { apiClient: LoopAwareApiClient; sites: Site[]; select
   const searchButton = useRef<View>(null);
   const searchText = query.trim().toLowerCase();
   const matchingSites = props.sites.filter(site => site.name.toLowerCase().includes(searchText) || site.allowed_origin.toLowerCase().includes(searchText));
+  const hiddenSelection = props.sites.find(site => site.id === props.selectedSiteId && !matchingSites.includes(site));
   const closeFilter = () => {
     setFilterOpen(false);
     setQuery("");
@@ -547,19 +550,89 @@ function SitesRail(props: { apiClient: LoopAwareApiClient; sites: Site[]; select
           </View>
         </Pressable>
       </View>
-      {!matchingSites.length ? <EmptyInline text="No sites match your filter." /> : <ScrollView horizontal
-        keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sitesRail}>
-        {matchingSites.map((site) => {
-          const selected = site.id === props.selectedSiteId;
+      {matchingSites.length ? <SiteCardStrip {...props} sites={matchingSites} /> : <EmptyInline text="No sites match your filter." />}
+      {hiddenSelection ? <Text style={styles.helperText} accessibilityLiveRegion="polite">{`Viewing ${hiddenSelection.name}`}</Text> : null}
+    </View>
+  );
+}
+
+function SiteCardStrip({ apiClient, sites, selectedSiteId, onSelectSite }: SitePickerProps) {
+  const { styles } = useAppStyles();
+  const { fontScale } = useWindowDimensions();
+  const isRTL = I18nManager.isRTL;
+  const scroll = useRef<ScrollView>(null);
+  const offset = useRef<number | null>(null);
+  const cardFrames = useRef(new Map<string, { x: number; width: number }>());
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [contentWidth, setContentWidth] = useState(0);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const visibleSelectionId = sites.find(site => site.id === selectedSiteId)?.id;
+  const preferredCardWidth = Math.round(siteCardWidth * Math.max(1, fontScale));
+  const cardWidth = Math.min(preferredCardWidth, viewportWidth || siteCardWidth);
+  const maxOffset = viewportWidth > 0 ? Math.max(0, contentWidth - viewportWidth) : 0;
+
+  const updateIndicators = useCallback((x: number) => {
+    const position = Math.max(0, Math.min(x, maxOffset));
+    setCanScrollLeft(position > siteScrollEdgeTolerance);
+    setCanScrollRight(maxOffset - position > siteScrollEdgeTolerance);
+  }, [maxOffset]);
+
+  const revealSelection = useCallback(() => {
+    if (viewportWidth === 0 || contentWidth === 0) return;
+    const current = offset.current ?? (isRTL ? maxOffset : 0);
+    const frame = visibleSelectionId === undefined ? undefined : cardFrames.current.get(visibleSelectionId);
+    let target = frame ? Math.min(frame.x, Math.max(current, frame.x + frame.width - viewportWidth)) : current;
+    target = Math.max(0, Math.min(target, maxOffset));
+    if (target !== current || (frame && offset.current === null)) {
+      scroll.current?.scrollTo({ x: target, animated: false });
+      offset.current = target;
+    }
+    updateIndicators(target);
+  }, [contentWidth, isRTL, maxOffset, updateIndicators, viewportWidth, visibleSelectionId]);
+  useEffect(revealSelection, [revealSelection]);
+
+  const leftChevron = canScrollLeft ? <View testID="site-strip-left" style={[styles.siteStripChevron, styles.siteStripChevronLeft]} /> : null;
+  const rightChevron = canScrollRight ? <View testID="site-strip-right" style={[styles.siteStripChevron, styles.siteStripChevronRight]} /> : null;
+
+  return (
+    <View style={styles.siteStrip}>
+      <View style={styles.siteStripGutter} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {isRTL ? rightChevron : leftChevron}
+      </View>
+      <ScrollView ref={scroll} horizontal style={styles.siteStripScroll} contentContainerStyle={styles.siteStripCards}
+        keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+        onLayout={event => setViewportWidth(event.nativeEvent.layout.width)}
+        onContentSizeChange={setContentWidth}
+        onScroll={event => {
+          const x = event.nativeEvent.contentOffset.x;
+          offset.current = x;
+          updateIndicators(x);
+        }}>
+        {sites.map(site => {
+          const selected = site.id === visibleSelectionId;
+          const role = sentenceCase(site.access_role);
           return (
             <Pressable key={site.id} accessibilityRole="button" accessibilityLabel={site.name} accessibilityState={{ selected }}
-              style={[styles.siteChip, selected && styles.siteChipSelected]} onPress={() => { Keyboard.dismiss(); props.onSelectSite(site); }}>
-              <SiteBadgeTitle key={`${site.id}:${site.favicon_url}`} site={site} selected={selected} apiClient={props.apiClient} />
-              <Text style={[styles.siteChipMeta, selected && styles.siteChipMetaSelected]}>{sentenceCase(site.access_role)}</Text>
+              accessibilityValue={{ text: `${site.allowed_origin}, ${role}` }}
+              onLayout={event => {
+                const { x, width } = event.nativeEvent.layout;
+                const previous = cardFrames.current.get(site.id);
+                if (previous?.x === x && previous.width === width) return;
+                cardFrames.current.set(site.id, { x, width });
+                if (selected) revealSelection();
+              }}
+              style={[styles.siteChip, { width: cardWidth }, selected && styles.siteChipSelected]} onPress={() => { Keyboard.dismiss(); onSelectSite(site); }}>
+              <SiteBadgeTitle key={`${site.id}:${site.favicon_url}`} site={site} selected={selected} apiClient={apiClient} />
+              <Text style={styles.siteChipOrigin} numberOfLines={1}>{site.allowed_origin}</Text>
+              <Text style={[styles.siteChipMeta, selected && styles.siteChipMetaSelected]}>{role}</Text>
             </Pressable>
           );
         })}
-      </ScrollView>}
+      </ScrollView>
+      <View style={styles.siteStripGutter} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {isRTL ? leftChevron : rightChevron}
+      </View>
     </View>
   );
 }
@@ -580,19 +653,6 @@ function SiteBadgeImage(props: { site: Site; selected: boolean; uri?: string }) 
     {showIcon ? <FaviconImage source={{ uri: props.uri }} style={styles.siteChipIcon} accessible={false}
       contentFit="contain" cachePolicy="none" transition={0} onError={() => setFailed(true)} /> : null}
   </View>;
-}
-
-function SelectedSiteHeader(props: { site: Site }) {
-  const { styles, colors } = useAppStyles();
-  return (
-    <View style={styles.siteHeader}>
-      <View>
-        <Text style={styles.siteName}>{props.site.name}</Text>
-        <Text style={styles.siteOrigin}>{props.site.allowed_origin}</Text>
-      </View>
-      <Text style={styles.rolePill}>{props.site.access_role === "admin" ? "Admin" : "Team"}</Text>
-    </View>
-  );
 }
 
 function TabBar(props: { activeTab: DashboardTab; onChange: (tab: DashboardTab) => void }) {
@@ -1594,12 +1654,24 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
     fontWeight: "800",
     textTransform: "uppercase",
   },
-  sitesRail: {
-    gap: 10,
-    paddingRight: 6,
+  siteStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: -12,
   },
+  siteStripScroll: { flex: 1 },
+  siteStripCards: { gap: siteCardGap },
+  siteStripGutter: { width: 12, alignItems: "center" },
+  siteStripChevron: {
+    width: 7,
+    height: 7,
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+    borderColor: colors.tealDark,
+  },
+  siteStripChevronLeft: { transform: [{ rotate: "-135deg" }] },
+  siteStripChevronRight: { transform: [{ rotate: "45deg" }] },
   siteChip: {
-    width: 168,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border,
@@ -1614,11 +1686,16 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   },
   siteChipTitle: {
     color: colors.ink,
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "800",
   },
   siteChipTitleSelected: {
     color: colors.tealDark,
+  },
+  siteChipOrigin: {
+    color: colors.muted,
+    fontSize: 12,
+    marginTop: 3,
   },
   siteChipMeta: {
     color: colors.muted,
@@ -1627,37 +1704,6 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   },
   siteChipMetaSelected: {
     color: colors.tealDark,
-  },
-  siteHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    padding: 14,
-    backgroundColor: colors.surface,
-  },
-  siteName: {
-    color: colors.ink,
-    fontSize: 22,
-    fontWeight: "800",
-  },
-  siteOrigin: {
-    color: colors.muted,
-    fontSize: 13,
-    marginTop: 4,
-  },
-  rolePill: {
-    overflow: "hidden",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    color: colors.tealDark,
-    backgroundColor: colors.roleSurface,
-    fontSize: 12,
-    fontWeight: "800",
   },
   tabBar: {
     gap: 8,
