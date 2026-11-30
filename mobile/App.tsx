@@ -50,6 +50,9 @@ import type {
 
 const statisticsSyncIntervalMs = 30_000;
 const statisticsMinWidthForColumns = 260;
+const statisticsTotalGap = 8;
+const statisticsTotalPadding = 8;
+const statisticsTotalBorderWidth = 1;
 const selectedSiteStorageKey = "loopaware.mobile.selectedSiteId";
 const dashboardTabs: Array<{ key: DashboardTab; label: string }> = [
   { key: "overview", label: "Overview" },
@@ -1136,15 +1139,7 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
       {error ? <StatusBanner message={error} /> : null}
       {loading ? <InlineLoading /> : null}
       {report ? <>
-        <View style={[styles.reportTotals, useColumns && styles.reportTotalsRow]}>
-          {[
-            { label: "Visitors", value: formatCount(report.unique_visitor_count), detail: "Recorded unique" },
-            { label: "Visits", value: formatCount(report.visit_count), detail: "Last 30 days" },
-            { label: "Sites", value: formatCount(report.site_count) },
-          ].map(item => <View key={item.label} style={[styles.reportTotal, useColumns && styles.reportTotalColumn]}>
-            <StatContents item={item} valueStyle={styles.reportTotalValue} />
-          </View>)}
-        </View>
+        <StatisticsTotals report={report} allowColumns={useColumns} />
         {report.sites.length ? <View>
           {report.sites.map(site => {
             const counts = `${formatCount(site.visit_count)} visits · ${formatCount(site.unique_visitor_count)} unique`;
@@ -1163,6 +1158,40 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
       </> : !loading ? <EmptyInline text="All-sites report data unavailable." /> : null}
     </Section>
   </ScrollView>;
+}
+
+function StatisticsTotals({ report, allowColumns }: { report: VisibleTrafficReport; allowColumns: boolean }) {
+  const { styles } = useAppStyles();
+  const [summaryWidth, setSummaryWidth] = useState(0);
+  const [measurement, setMeasurement] = useState<{ key: string; width: number } | null>(null);
+  const totals = [
+    { label: "Visitors", value: formatCount(report.unique_visitor_count), detail: "Recorded unique" },
+    { label: "Visits", value: formatCount(report.visit_count), detail: "Last 30 days" },
+    { label: "Sites", value: formatCount(report.site_count) },
+  ];
+
+  const largestCount = Math.max(report.unique_visitor_count, report.visit_count, report.site_count);
+  // Tabular digits let values with the same grouping reuse the native measurement.
+  const probeValue = formatCount(largestCount).replace(/[0-9]/g, "0");
+  const probeKey = `${summaryWidth}:${probeValue}`;
+  const cardWidth = (summaryWidth - statisticsTotalGap * (totals.length - 1)) / totals.length;
+  const valueWidth = Math.floor(cardWidth - 2 * (statisticsTotalPadding + statisticsTotalBorderWidth));
+  const useColumns = allowColumns && measurement?.key === probeKey && measurement.width <= valueWidth;
+  const columnStyle = useColumns && { width: cardWidth };
+
+  return <View testID="statistics-totals" style={[styles.reportTotals, useColumns && styles.reportTotalsRow]}
+    onLayout={event => setSummaryWidth(event.nativeEvent.layout.width)}>
+    {totals.map(item => <View key={item.label} style={[styles.reportTotal, columnStyle]}>
+      <StatContents item={item} valueStyle={styles.reportTotalValue} />
+    </View>)}
+    {allowColumns && summaryWidth > 0 ? <View key={probeKey} style={styles.reportTotalProbe} pointerEvents="none"
+      accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Text testID="statistics-total-probe" style={[styles.statValue, styles.reportTotalValue]} onTextLayout={event => {
+        const { lines } = event.nativeEvent;
+        setMeasurement({ key: probeKey, width: lines.length === 1 ? lines[0].width : Infinity });
+      }}>{probeValue}</Text>
+    </View> : null}
+  </View>;
 }
 
 function ReportsSection(props: { siteDashboard: SiteDashboard; site: Site }) {
@@ -1443,11 +1472,11 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   statisticsButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   statisticsIcon: { flexDirection: "row", alignItems: "flex-end", gap: 4, width: 26, height: 24, borderBottomWidth: 2, borderColor: colors.tealDark },
   statisticsBar: { width: 5, backgroundColor: colors.tealDark, borderTopLeftRadius: 2, borderTopRightRadius: 2 },
-  reportTotals: { gap: 8 },
+  reportTotals: { gap: statisticsTotalGap },
   reportTotalsRow: { flexDirection: "row" },
-  reportTotal: { minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 8 },
-  reportTotalColumn: { flex: 1 },
+  reportTotal: { minWidth: 0, borderWidth: statisticsTotalBorderWidth, borderColor: colors.border, borderRadius: 8, padding: statisticsTotalPadding },
   reportTotalValue: { fontSize: 22, marginTop: 4, fontVariant: ["tabular-nums"] },
+  reportTotalProbe: { position: "absolute", top: 0, left: 0, right: 0, opacity: 0 },
   reportSite: { minHeight: 48, justifyContent: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, paddingVertical: 8, gap: 5 },
   reportSiteColumns: { flexDirection: "row", alignItems: "center", gap: 10 },
   reportSiteStack: { gap: 4 },

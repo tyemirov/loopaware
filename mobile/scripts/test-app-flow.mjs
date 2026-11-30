@@ -286,8 +286,31 @@ await scenario("statistics gives site names and counts the full width at accessi
   initialSession: true, fontScale: 3.5, portfolioReport: recordedStatisticsReports[0][1],
 }, async app => {
   await app.press("Statistics");
+  assert.equal(await app.layoutStatisticsTotals(313, 66), "column");
   assert.equal(app.statisticsSiteDirection("Open site Detailed traffic"), "column");
   assert.equal(app.buttonText("Open site Detailed traffic"), "Detailed traffic 23 visits · 5 unique");
+});
+
+/** @type {{initialSession: boolean, portfolioReport: import("../src/types").VisibleTrafficReport}} */
+const statisticsTotalFit = {
+  initialSession: true,
+  portfolioReport: { scope: "visible", site_count: 1, visit_count: 1624, unique_visitor_count: 0,
+    sites: [{ ...recordedStatisticsSites[0], visit_count: 1624 }] },
+};
+await scenario("statistics stacks totals when a formatted count exceeds its card's width", statisticsTotalFit, async app => {
+  await app.press("Statistics");
+  assert.equal(await app.layoutStatisticsTotals(313, 66), "row");
+
+  statisticsTotalFit.portfolioReport = {
+    ...statisticsTotalFit.portfolioReport,
+    visit_count: 100_000,
+    sites: [{ ...recordedStatisticsSites[0], visit_count: 100_000 }],
+  };
+  await app.synchronizeStatistics();
+  assert.equal(await app.layoutStatisticsTotals(313, 95), "column");
+  assert.match(app.text(), /Visits 100,000 Last 30 days/);
+  assert.equal(app.statisticsSiteDirection("Open site Daily requests"), "row");
+  assert.equal(await app.layoutStatisticsTotals(370, 95), "row");
 });
 const updatingStatistics = { initialSession: true, portfolioReport: recordedStatisticsReports[0][1] };
 await scenario("statistics updates the collected visitor total with the site rows", updatingStatistics, async app => {
@@ -1070,7 +1093,7 @@ console.log(`${scenarioCount} mobile app flow checks passed`);
 /**
  * @param {string} name
  * @param {{ initialSession: boolean, portfolioReport?: import("../src/types").VisibleTrafficReport, fontScale?: number, direction?: "ltr" | "rtl", locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
- * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, statisticsSiteDirection: (label: string) => string, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, buttonValue: (label:string) => string | undefined, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
+ * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, layoutStatisticsTotals: (summaryWidth: number, valueWidth: number) => Promise<string>, statisticsSiteDirection: (label: string) => string, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, buttonValue: (label:string) => string | undefined, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
  */
 async function scenario(name, options, check) {
   let authenticated = options.initialSession;
@@ -1306,6 +1329,14 @@ async function scenario(name, options, check) {
         if (!statistics?.parent || statistics.parent !== avatar?.parent) return false;
         const controls = statistics.parent.findAll(node => String(node.type) === "Pressable");
         return controls.indexOf(statistics) + 1 === controls.indexOf(avatar);
+      },
+      async layoutStatisticsTotals(summaryWidth, valueWidth) {
+        const summary = tree().root.findByProps({ testID: "statistics-totals" });
+        await act(async () => summary.props.onLayout?.({ nativeEvent: { layout: { width: summaryWidth } } }));
+        const probe = tree().root.findAll(node => String(node.type) === "Text" && node.props.testID === "statistics-total-probe")[0];
+        if (probe) await act(async () => probe.props.onTextLayout({ nativeEvent: { lines: [{ width: valueWidth }] } }));
+        const layout = Object.assign({}, ...summary.props.style.filter(Boolean));
+        return layout.flexDirection ?? "column";
       },
       statisticsSiteDirection(label) {
         const row = findButton(label)?.findAll(node => String(node.type) === "View")[0];
