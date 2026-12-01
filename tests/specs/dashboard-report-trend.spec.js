@@ -129,6 +129,103 @@ async function countRequest(site) {
   expect(response.status).toBe(204);
 }
 
+/** @param {import('@playwright/test').Page} page */
+async function openEditableReport(page) {
+  const { owner, cookie, site } = await createDailyCountOwner();
+  const excludedSite = await createTestSite(config, cookie, {
+    name: 'Detailed report site', allowedOrigin: buildUniqueOrigin('editable-report'), ownerEmail: owner.email
+  });
+  const report = await createPortfolioTrafficReport(config, cookie, { name: 'Editable report', site_ids: [site.id, excludedSite.id] });
+  await openDashboard(page, config, owner);
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await page.getByRole('button', { name: /Editable report/ }).click();
+  const siteNames = page.locator('#all-sites-traffic-sites-table-body td:first-child');
+  await expect(siteNames).toHaveText([site.name, excludedSite.name]);
+
+  return {
+    site, report, siteNames,
+    checkbox: page.getByRole('checkbox', { name: excludedSite.name }),
+    definitionPath: `/api/reports/traffic/portfolio/reports/${report.id}`
+  };
+}
+
+test('report keeps failed included-site edits visible across date range changes and navigation', async ({ page }) => {
+  const { site, report, siteNames, checkbox, definitionPath } = await openEditableReport(page);
+  const range = page.getByRole('combobox', { name: 'Date range' });
+  const status = page.locator('#all-sites-traffic-status');
+  const saveError = 'Provide a report name and valid sites.';
+  const previewDays = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/reports/traffic/portfolio' && url.searchParams.get('report_id') === report.id) {
+      previewDays.push(url.searchParams.get('days'));
+    }
+  });
+  await page.route(`**${definitionPath}`, route => route.fulfill({
+    status: 400, json: { error: 'invalid_portfolio_traffic_report' }
+  }), { times: 1 });
+
+  await checkbox.uncheck();
+  await expect(status).toHaveText(saveError);
+  await range.selectOption('7');
+  await expect(status).toHaveText(saveError);
+  await expect(status).toBeVisible();
+  await expect(siteNames).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await expect(range).toBeEnabled();
+  await expect(range).toHaveValue('7');
+  await expect(status).toHaveText(saveError);
+  await expect(checkbox).not.toBeChecked();
+  await expect(siteNames).toHaveCount(0);
+
+  const nameInput = page.locator('#global-traffic-report-name');
+  await nameInput.fill('Recovered report');
+  await nameInput.blur();
+  await expect(siteNames).toHaveText([site.name]);
+  await expect(page.locator(reportChartSelector).locator('circle')).toHaveCount(14);
+  await expect(status).toBeHidden();
+  expect(previewDays).toEqual(['7']);
+});
+
+test('report preview refreshes after a rename queued behind an included-site change', async ({ page }) => {
+  const { site, siteNames, checkbox, definitionPath } = await openEditableReport(page);
+  const status = page.locator('#all-sites-traffic-status');
+  const definitionRoute = `**${definitionPath}`;
+  let releaseFirstWrite = () => {};
+  const firstWriteGate = new Promise(resolve => { releaseFirstWrite = () => resolve(undefined); });
+  let writes = 0;
+  await page.route(definitionRoute, async route => {
+    writes += 1;
+    if (writes === 1) {
+      await firstWriteGate;
+    }
+    await route.continue();
+  });
+
+  try {
+    const siteSave = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname === definitionPath);
+    await checkbox.uncheck();
+    expect((await siteSave).postDataJSON().site_ids).toEqual([site.id]);
+    await expect(status).toHaveText('Saving report…');
+    const name = 'Renamed report';
+    const nameSave = page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === definitionPath && response.request().postDataJSON().name === name);
+    const nameInput = page.locator('#global-traffic-report-name');
+    await nameInput.fill(name);
+    await nameInput.blur();
+    releaseFirstWrite();
+
+    expect((await nameSave).ok()).toBe(true);
+    await expect(siteNames).toHaveText([site.name]);
+    await expect(status).toBeHidden();
+  } finally {
+    releaseFirstWrite();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
 test('global report site columns sort in both directions and keep the order across date ranges', async ({ page }) => {
   const { owner, cookie, site } = await createDailyCountOwner();
   await countRequest(site);
