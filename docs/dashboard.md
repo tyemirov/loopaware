@@ -75,6 +75,16 @@ The automatic schedule write completes before the dashboard opens.
 The report library keeps custom reports and email schedules.
 The header icon provides navigation between the dashboard and reports.
 
+Use the `Date range` selector in `Report preview` to view the last 30 days, 7 days, or 1 day.
+The preview starts at 30 days. Changing the range updates the totals, trend, and site rows automatically.
+The range stays selected when you switch reports or return from the dashboard.
+Reports that include daily-count sites use UTC calendar days.
+
+The `Sites` table opens with the highest visit counts first. Select `Site`, `Visits`, or `Unique` to sort the rows.
+Numeric columns start with the highest count first. `Site` starts A–Z.
+Select the active heading again to reverse the order. Its arrow shows the direction.
+The report keeps the sort when you change the date range, switch reports, or return from the dashboard.
+
 The preview plots the full daily trend with Date (UTC) and count axes and a Visits/Unique legend.
 Visits combines detailed page views and daily request counts. Unique sums the recorded unique visitor counts for the selected sites.
 Daily-count sites contribute zero unique visitors to report totals, daily trends, and site rows because they store no visitor identifiers.
@@ -90,9 +100,16 @@ The report shows traffic for all sites that the account can view, including team
 Global administrators see all sites.
 Statistics remains available when the selected site has no dashboard data.
 
+Select `30d`, `7d`, or `1d` under `All-sites traffic` to update the totals and site rows.
+Statistics starts at `30d` and keeps the selected range when you return to the screen during the same sign-in session.
+
 The `All-sites traffic` section shows Visitors, Visits, and Sites in one summary row when the cards and their formatted counts fit at the current text size. The summary stacks when a count needs more width.
 Each site row shows the site name on the left and its visit and unique visitor counts on the right.
 When larger text needs more room, each site row stacks its name and counts to use the full width.
+
+When the report has multiple sites, select `Sort` above the site rows. Choose `Visits`, `Unique visitors`, or `Site name`.
+Reopen `Sort` to choose `Highest first` or `Lowest first` for counts, or `A–Z` or `Z–A` for site names.
+Checkmarks show the active choices. Statistics keeps the sort after date-range changes and when you return to the screen during the same sign-in session.
 
 Select a site row to open that site's overview. The traffic interval remains selected.
 Select the Bootstrap house icon left of the avatar to open the previous site and tab.
@@ -107,7 +124,7 @@ Statistics loads current data on entry and when the app returns from the backgro
 While open, it updates every 30 seconds and recovers automatically after request failures.
 The per-site `Reports` tab contains only the selected-site email schedule.
 
-The mobile report requests `GET /api/reports/traffic/portfolio?days=30&scope=visible`.
+The mobile report sends the selected `days` value and `scope=visible` to `GET /api/reports/traffic/portfolio`.
 The `visible` scope uses the same access rules as `GET /api/sites`.
 The default `owned` scope, custom reports, and email schedules keep their owner and creator rules.
 The API rejects unknown scopes and the combination of `scope=visible` with a custom report ID.
