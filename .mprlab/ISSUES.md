@@ -38,6 +38,13 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B183] (P2) Keep the web traffic report preview in sync with saved sites.
+  The preview could stay blank after a queued rename or show the previous site selection after a save failed.
+  The latest successful save refreshes the preview for the selected date range. A failed save keeps the draft site selection and its error visible across date changes and dashboard navigation.
+  Chromium reproduced both failures before the fix. The report trend and report-save suites passed all 14 cases, including recovery from a rejected save and consecutive site updates.
+  Final `make ci` passed with all 501 browser and API integration cases.
+  Changed files include `web/app/index.html`, `tests/specs/dashboard-report-trend.spec.js`, and this tracker.
+
 - [x] [B182] (P1) Restore mobile dependency CI with patched ws, minimatch, and terser.
   The F027 `make ci` run failed at `make mobile-glob-compatibility-check` because the mobile audit reported advisories for installed versions in both lockfiles.
   The findings are GHSA-37g9-w4hg-h9qr for ws, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, and GHSA-hqmv-qgp3-jx75 for minimatch, and GHSA-6jpm-p5cq-9q44 for terser.
