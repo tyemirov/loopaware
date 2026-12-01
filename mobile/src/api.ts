@@ -5,6 +5,7 @@ import type {
   NativeGoogleConfig,
   NativeGoogleCredential,
   NativeGooglePlatform,
+  PortfolioTrafficDays,
   VisibleTrafficReport,
   RuntimeConfig,
   SentryIssuesResponse,
@@ -231,14 +232,18 @@ export class LoopAwareApiClient {
     };
   }
 
-  async visibleTrafficReport(): Promise<VisibleTrafficReport> {
-    const payload = await this.apiRequest<unknown>("/api/reports/traffic/portfolio?days=30&scope=visible");
+  async visibleTrafficReport(days: PortfolioTrafficDays): Promise<VisibleTrafficReport> {
+    const payload = await this.apiRequest<unknown>(`/api/reports/traffic/portfolio?days=${days}&scope=visible`);
     if (typeof payload !== "object" || payload === null || (payload as Record<string, unknown>).scope !== "visible") {
       throw new LoopAwareApiError(502, "mobile_api_invalid_report", "Read visible traffic report: expected the visible scope.");
     }
     const report = payload as Record<string, unknown>;
+    if (report.days !== days) {
+      throw new LoopAwareApiError(502, "mobile_api_invalid_report", `Read visible traffic report: expected a ${days}-day range.`);
+    }
     return {
       scope: "visible",
+      days,
       site_count: readTrafficCount(report.site_count, "visible traffic report sites"),
       visit_count: readTrafficCount(report.visit_count, "visible traffic report visits"),
       unique_visitor_count: readTrafficCount(report.unique_visitor_count, "visible traffic report unique visitors"),

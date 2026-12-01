@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
-type Destination = "avatar" | "settings";
 type DismissalCompletion = "native" | "frames";
 
 function dismissalCompletion(): DismissalCompletion {
   switch (Platform.OS) {
     case "ios": return "native";
     case "android": return "frames";
-    default: throw new Error(`Account menu requires iOS or Android: ${Platform.OS}`);
+    default: throw new Error(`Modal menu requires iOS or Android: ${Platform.OS}`);
   }
 }
 
-export function useAccountMenu(onSettings: () => void, focusAvatar: () => void): {
+export function useModalMenu<Destination extends string>(onDismissed: (destination: Destination) => void): {
   visible: boolean;
   open: () => void;
   close: (destination: Destination) => void;
@@ -20,8 +19,8 @@ export function useAccountMenu(onSettings: () => void, focusAvatar: () => void):
 } {
   const [visible, setVisible] = useState(false);
   const pending = useRef<Destination | null>(null);
-  const callbacks = useRef({ onSettings, focusAvatar });
-  callbacks.current = { onSettings, focusAvatar };
+  const callback = useRef(onDismissed);
+  callback.current = onDismissed;
   const frame = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
   const completion = dismissalCompletion();
 
@@ -35,8 +34,7 @@ export function useAccountMenu(onSettings: () => void, focusAvatar: () => void):
   const finishDismissal = useCallback(() => {
     const destination = pending.current;
     pending.current = null;
-    if (destination === "avatar") callbacks.current.focusAvatar();
-    if (destination === "settings") callbacks.current.onSettings();
+    if (destination !== null) callback.current(destination);
   }, []);
 
   const open = useCallback(() => {

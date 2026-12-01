@@ -257,7 +257,8 @@ const recordedStatisticsSites = [
   { site_id: "empty-detailed", site_name: "Empty detailed", visit_count: 0, unique_visitor_count: 0 },
   { site_id: "empty-daily", site_name: "Empty daily", visit_count: 0, unique_visitor_count: 0 },
 ];
-/** @type {Array<[string, import("../src/types").VisibleTrafficReport, number]>} */
+/** @typedef {Omit<import("../src/types").VisibleTrafficReport, "days">} StatisticsFixture */
+/** @type {Array<[string, StatisticsFixture, number]>} */
 const recordedStatisticsReports = [
   ["mixed", { scope: "visible", site_count: 5, visit_count: 43, unique_visitor_count: 8, sites: recordedStatisticsSites }, 8],
   ["detailed", { scope: "visible", site_count: 3, visit_count: 31, unique_visitor_count: 8, sites: recordedStatisticsSites.filter(site => ["other-site", "third-site", "empty-detailed"].includes(site.site_id)) }, 8],
@@ -265,6 +266,47 @@ const recordedStatisticsReports = [
   ["zero traffic", { scope: "visible", site_count: 2, visit_count: 0, unique_visitor_count: 0, sites: recordedStatisticsSites.filter(site => site.visit_count === 0) }, 0],
   ["no sites", { scope: "visible", site_count: 0, visit_count: 0, unique_visitor_count: 0, sites: [] }, 0],
 ];
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`statistics sorts sites without reloading on ${platform}`, {
+  initialSession: true, platform, fontScale: platform === "ios" ? 3.5 : 1, portfolioReport: recordedStatisticsReports[0][1],
+}, async app => {
+  const names = () => app.buttonLabels().filter(label => label.startsWith("Open site ")).map(label => label.slice("Open site ".length));
+  const reportRequests = () => app.requests.filter(path => path === "/api/reports/traffic/portfolio").length;
+  await app.press("Statistics");
+  assert.equal(app.buttonValue("Sort"), "Visits, Highest first");
+  assert.deepEqual(names(), ["Detailed traffic", "Daily requests", "More traffic", "Empty daily", "Empty detailed"]);
+
+  await app.press("Sort");
+  assert.equal(app.focused(), "header:Sort by");
+  assert.equal(app.selected("Visits"), true);
+  assert.equal(app.selected("Highest first"), true);
+  await app.press("Lowest first");
+  assert.equal(app.focused(), "button:Sort");
+  assert.deepEqual(names(), ["Empty daily", "Empty detailed", "More traffic", "Daily requests", "Detailed traffic"]);
+
+  await app.press("Sort"); await app.press("Unique visitors");
+  assert.equal(app.buttonValue("Sort"), "Unique visitors, Highest first");
+  assert.deepEqual(names(), ["Detailed traffic", "More traffic", "Daily requests", "Empty daily", "Empty detailed"]);
+  await app.press("Sort"); await app.press("Lowest first");
+  assert.deepEqual(names(), ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  assert.equal(reportRequests(), 1);
+
+  await app.press("7 days");
+  assert.equal(app.buttonValue("Sort"), "Unique visitors, Lowest first");
+  assert.deepEqual(names(), ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  assert.equal(reportRequests(), 2);
+
+  await app.press("Sort"); await app.press("Site name");
+  assert.equal(app.buttonValue("Sort"), "Site name, A–Z");
+  assert.deepEqual(names(), ["Daily requests", "Detailed traffic", "Empty daily", "Empty detailed", "More traffic"]);
+  await app.press("Sort"); await app.press("Z–A");
+  assert.deepEqual(names(), ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+  await app.press("Sort"); await app.back();
+  assert.equal(app.focused(), "button:Sort");
+  await app.press("Dashboard"); await app.press("Statistics");
+  assert.equal(app.buttonValue("Sort"), "Site name, Z–A");
+  assert.deepEqual(names(), ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+});
+
 for (const platform of /** @type {const} */ (["ios", "android"])) {
   for (const [profile, report, visitors] of recordedStatisticsReports) await scenario(`statistics shows recorded totals for ${profile} reports on ${platform}`, {
     initialSession: true, platform, portfolioReport: report,
@@ -291,7 +333,7 @@ await scenario("statistics gives site names and counts the full width at accessi
   assert.equal(app.buttonText("Open site Detailed traffic"), "Detailed traffic 23 visits · 5 unique");
 });
 
-/** @type {{initialSession: boolean, portfolioReport: import("../src/types").VisibleTrafficReport}} */
+/** @type {{initialSession: boolean, portfolioReport: StatisticsFixture}} */
 const statisticsTotalFit = {
   initialSession: true,
   portfolioReport: { scope: "visible", site_count: 1, visit_count: 1624, unique_visitor_count: 0,
@@ -369,6 +411,43 @@ await scenario("statistics automatically updates on foreground and re-entry", { 
   await app.system("light", true); assert.match(app.text(), /Visits 58/);
   await app.press("Dashboard"); await app.press("Statistics");
   assert.equal(app.requests.filter(path => path === "/api/reports/traffic/portfolio").length, 3);
+});
+
+const windowedStatistics = { initialSession: true, deferPortfolio: true, portfolioReport: recordedStatisticsReports[0][1] };
+await scenario("statistics date range updates totals and rows and ignores an older response", windowedStatistics, async app => {
+  await app.press("Traffic"); await app.press("All");
+  await app.press("Statistics");
+  assert.equal(app.selected("30 days"), true);
+
+  const detailedSite = { ...recordedStatisticsSites[1], visit_count: 7, unique_visitor_count: 3 };
+  windowedStatistics.portfolioReport = {
+    scope: "visible", site_count: 1, visit_count: 7, unique_visitor_count: 3, sites: [detailedSite],
+  };
+  await app.press("7 days");
+  assert.equal(app.selected("7 days"), true);
+  assert.match(app.text(), /Visitors 3 Recorded unique Visits 7 Last 7 days/);
+  assert.equal(app.buttonValue("Open site Detailed traffic"), "7 visits · 3 unique");
+  await app.release();
+  assert.match(app.text(), /Visits 7 Last 7 days/);
+  assert.doesNotMatch(app.text(), /Visits 43/);
+
+  windowedStatistics.portfolioReport = {
+    ...windowedStatistics.portfolioReport, visit_count: 2, unique_visitor_count: 1,
+    sites: [{ ...detailedSite, visit_count: 2, unique_visitor_count: 1 }],
+  };
+  await app.press("1 day");
+  assert.equal(app.selected("1 day"), true);
+  assert.match(app.text(), /Visitors 1 Recorded unique Visits 2 Last 1 day/);
+  assert.equal(app.buttonValue("Open site Detailed traffic"), "2 visits · 1 unique");
+  await app.system("light", true);
+  await app.press("Dashboard");
+  assert.equal(app.selected("All"), true);
+  await app.press("Statistics");
+  assert.equal(app.selected("1 day"), true);
+  const queries = app.requestURLs.map(url => new URL(url))
+    .filter(url => url.pathname === "/api/reports/traffic/portfolio");
+  assert.deepEqual(queries.map(url => url.searchParams.get("days")), ["30", "7", "1", "1", "1"]);
+  assert(queries.every(url => url.searchParams.get("scope") === "visible"));
 });
 
 const recoverableStatistics = { initialSession: true, portfolioFailure: true };
@@ -1092,7 +1171,7 @@ console.log(`${scenarioCount} mobile app flow checks passed`);
 
 /**
  * @param {string} name
- * @param {{ initialSession: boolean, portfolioReport?: import("../src/types").VisibleTrafficReport, fontScale?: number, direction?: "ltr" | "rtl", locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
+ * @param {{ initialSession: boolean, portfolioReport?: StatisticsFixture, fontScale?: number, direction?: "ltr" | "rtl", locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
  * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, layoutStatisticsTotals: (summaryWidth: number, valueWidth: number) => Promise<string>, statisticsSiteDirection: (label: string) => string, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, buttonValue: (label:string) => string | undefined, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
  */
 async function scenario(name, options, check) {
@@ -1203,12 +1282,15 @@ async function scenario(name, options, check) {
       case "/auth/logout": status = options.logoutFailure ? 500 : 200; if (!options.logoutFailure) authenticated = false; payload = options.logoutFailure ? {error:"logout_failed"} : {}; break;
       case "/api/sites": status = options.sitesFailure ? 500 : 200; payload = options.sitesFailure ? { error: "query_failed" } : { sites: options.siteList ? options.siteList() : options.emptySites ? [] : options.deferDashboard || options.deferSites || options.deferPortfolio || options.trend || options.multipleSites ? [visibleSite, { ...visibleSite, id: "other-site", name: "Other site", allowed_origin:"https://other.example", access_role: "team_member" }] : [visibleSite] }; break;
       case "/api/reports/traffic/portfolio/reports": payload = { reports: [], available_sites: [] }; break;
-      case "/api/reports/traffic/portfolio":
+      case "/api/reports/traffic/portfolio": {
         status = options.portfolioFailure ? 500 : 200;
-        payload = options.portfolioFailure ? { error: "query_failed" } : options.portfolioReport ?? { scope: "visible", site_count: 2, visit_count: requests.filter(value => value === path).length === 1 ? 35 : 58, unique_visitor_count: 5, trend: [], sites: options.emptySites ? [] : [
+        const report = options.portfolioReport ?? { scope: "visible", site_count: 2, visit_count: requests.filter(value => value === path).length === 1 ? 35 : 58, unique_visitor_count: 5, trend: [], sites: options.emptySites ? [] : [
           {site_id:site.id,site_name:site.name,visit_count:12,unique_visitor_count:0},
           {site_id:"other-site",site_name:"Other site",visit_count:23,unique_visitor_count:5},
-        ] }; break;
+        ] };
+        payload = options.portfolioFailure ? { error: "query_failed" } : { ...report, days: Number(requestURL.searchParams.get("days")) };
+        break;
+      }
       case "/api/reports/traffic/portfolio/schedule": payload = null; break;
       default:
         if (options.trafficProfile === "detailed" && /\/visits\/(attribution|engagement|devices|locations)$/.test(path)) {

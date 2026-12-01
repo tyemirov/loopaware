@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 const repository = resolve(import.meta.dirname, '../..');
 const mobile = join(repository, 'mobile');
 const prepared = join(mobile, 'prepared');
-const expectedVersion = '14.0.2';
+const expectedVersion = '14.0.6';
 /** @type {NodeJS.ProcessEnv} */
 const environment = { PATH: process.env.PATH, HOME: process.env.HOME, CI: '1', NODE_ENV: 'production', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1' };
 /** @param {string} root @param {string} program @param {string[]} args */
@@ -153,7 +153,7 @@ async function fingerprintConsumers(require, fixture) {
   const fingerprintModule = require('@expo/fingerprint');
   const fromFingerprint = createRequire(require.resolve('@expo/fingerprint'));
   const entry = fromFingerprint.resolve('minimatch');
-  assert.equal(packageMetadata(entry).data.version, '11.0.4');
+  assert.equal(packageMetadata(entry).data.version, '11.0.10');
   engines(entry, dirname(require.resolve('expo/package.json')));
   const { Minimatch } = fromFingerprint('minimatch');
   const negative = new Minimatch('!inputs/skip/keep.txt', { dot: true });
