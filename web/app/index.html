@@ -2055,6 +2055,7 @@
           siteSentryDetails: {},
           selectedSentryIssueId: ''
         };
+        // An included-site edit blocks the preview until a definition save succeeds.
         var globalTrafficReportSaves = new Map();
         var siteAutosaveDelayMilliseconds = 800;
         var siteAutosaveTimerId = null;
@@ -3872,6 +3873,11 @@
         function applyGlobalTrafficReportsPayload(payload) {
           state.globalTrafficAvailableSites = normalizeGlobalTrafficAvailableSites(payload && payload.available_sites);
           var availableIds = getGlobalTrafficAvailableSiteIds();
+          var drafts = new Map(state.globalTrafficReports.filter(function(report) {
+            return globalTrafficReportSaves.get(report.id)?.previewStatus;
+          }).map(function(report) {
+            return [report.id, report];
+          }));
           var reports = [];
           var seenReportIds = {};
           (payload && Array.isArray(payload.reports) ? payload.reports : []).forEach(function(report, index) {
@@ -3879,7 +3885,8 @@
             if (!normalized || seenReportIds[normalized.id]) {
               return;
             }
-            reports.push(normalized);
+            var draft = drafts.get(normalized.id);
+            reports.push(draft ? normalizeGlobalTrafficReportDefinition(draft, index, availableIds) : normalized);
             seenReportIds[normalized.id] = true;
           });
           if (!seenReportIds[defaultGlobalTrafficReportId]) {
@@ -4138,7 +4145,7 @@
           loadAllSitesTrafficReportSchedule();
         }
 
-        function saveSelectedGlobalTrafficReportDefinition() {
+        function saveSelectedGlobalTrafficReportDefinition({ sitesChanged = false } = {}) {
           var report = selectedGlobalTrafficReport();
           if (isDefaultGlobalTrafficReport(report)) {
             return Promise.resolve(null);
@@ -4152,7 +4159,9 @@
             site_ids: globalTrafficReportSiteIds(report)
           };
           var body = JSON.stringify(payload);
-          var previousSave = globalTrafficReportSaves.get(report.id) || Promise.resolve();
+          var previousSave = globalTrafficReportSaves.get(report.id);
+          var refreshPreview = sitesChanged || Boolean(previousSave?.previewStatus);
+          var save = { promise: null, previewStatus: refreshPreview ? 'Saving report…' : '' };
           function sendDefinition() {
             return fetchJSON(endpoint, {
               method: 'PUT',
@@ -4162,25 +4171,40 @@
               body: body
             });
           }
-          var save = previousSave.then(sendDefinition, sendDefinition).then(function(responsePayload) {
+          save.promise = Promise.resolve(previousSave?.promise).then(sendDefinition, sendDefinition).then(function(responsePayload) {
             if (globalTrafficReportSaves.get(report.id) !== save) {
-              return null;
+              return;
             }
-            var savedReport = replaceGlobalTrafficReport(responsePayload);
-            if (state.selectedGlobalTrafficReportId === report.id) {
+            if (responsePayload?.id !== report.id) {
+              throw new Error('The saved report did not match the selected report.');
+            }
+            replaceGlobalTrafficReport(responsePayload);
+            globalTrafficReportSaves.delete(report.id);
+            if (isAllSitesTrafficView() && state.selectedGlobalTrafficReportId === report.id) {
               renderGlobalTrafficReportSurface();
+              if (refreshPreview) {
+                loadAllSitesTrafficStats();
+              }
             }
-            return savedReport;
           }).catch(function(error) {
-            showAllSitesTrafficStatus(error.message || buttonLabels.save_failed || '');
+            if (globalTrafficReportSaves.get(report.id) === save) {
+              var message = error.message && error.message !== statusMessages.load_failed ? error.message : 'Could not save report changes.';
+              if (refreshPreview) {
+                save.previewStatus = message;
+              } else {
+                globalTrafficReportSaves.delete(report.id);
+              }
+              if (isAllSitesTrafficView() && state.selectedGlobalTrafficReportId === report.id) {
+                showAllSitesTrafficStatus(message);
+              }
+            }
             throw error;
           });
           globalTrafficReportSaves.set(report.id, save);
-          return save.finally(function() {
-            if (globalTrafficReportSaves.get(report.id) === save) {
-              globalTrafficReportSaves.delete(report.id);
-            }
-          });
+          if (refreshPreview) {
+            loadAllSitesTrafficStats();
+          }
+          return save.promise;
         }
 
         function updateSelectedGlobalTrafficReportName(value, persist) {
@@ -4205,17 +4229,10 @@
             return;
           }
           report.site_ids = normalizeGlobalTrafficReportSiteIds(siteIds, getGlobalTrafficAvailableSiteIds());
-          allSitesTrafficPreviewRequest?.abort();
-          state.portfolioTrafficReport = null;
-          renderGlobalTrafficReportSurface();
-          showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
-          saveSelectedGlobalTrafficReportDefinition().then(function(savedReport) {
-            if (savedReport && state.selectedGlobalTrafficReportId === savedReport.id) {
-              loadAllSitesTrafficStats();
-            }
-          }).catch(function() {
+          saveSelectedGlobalTrafficReportDefinition({ sitesChanged: true }).catch(function() {
             return null;
           });
+          renderGlobalTrafficReportSurface();
         }
 
         function handleGlobalTrafficReportSiteToggle(siteId, checked) {
@@ -8575,13 +8592,18 @@
           return;
         }
         allSitesTrafficDaysSelect.disabled = false;
+        var reportId = selectedGlobalTrafficReport().id;
+        var save = globalTrafficReportSaves.get(reportId);
+        if (save?.previewStatus) {
+          showAllSitesTrafficStatus(save.previewStatus);
+          return;
+        }
         showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
         var days = Number(allSitesTrafficDaysSelect.value);
-        var reportId = selectedGlobalTrafficReport().id;
         var endpoint = globalTrafficReportScopedEndpoint(apiPortfolioTrafficReportEndpoint, reportId) + '&days=' + days;
         var request = new AbortController();
         allSitesTrafficPreviewRequest = request;
-        Promise.resolve(globalTrafficReportSaves.get(reportId)).then(function() {
+        Promise.resolve(save?.promise).then(function() {
           if (!request.signal.aborted) {
             return fetchJSON(endpoint, { signal: request.signal });
           }
