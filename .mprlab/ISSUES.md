@@ -38,6 +38,33 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B183] (P2) Keep the web traffic report preview in sync with saved sites.
+  The preview could stay blank after a queued rename or show the previous site selection after a save failed.
+  The latest successful save refreshes the preview for the selected date range. A failed save keeps the draft site selection and its error visible across date changes and dashboard navigation.
+  Chromium reproduced both failures before the fix. The report trend and report-save suites passed all 14 cases, including recovery from a rejected save and consecutive site updates.
+  Final `make ci` passed with all 501 browser and API integration cases.
+  Changed files include `web/app/index.html`, `tests/specs/dashboard-report-trend.spec.js`, and this tracker.
+
+- [x] [B182] (P1) Restore mobile dependency CI with patched ws, minimatch, and terser.
+  The F027 `make ci` run failed at `make mobile-glob-compatibility-check` because the mobile audit reported advisories for installed versions in both lockfiles.
+  The findings are GHSA-37g9-w4hg-h9qr for ws, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, and GHSA-hqmv-qgp3-jx75 for minimatch, and GHSA-6jpm-p5cq-9q44 for terser.
+  Both lockfiles now resolve ws 6.2.7, 7.5.14, and 8.23.1, minimatch 11.0.10, and terser 5.51.4. The source and prepared minimatch overrides, config checks, and native preparation record agree.
+  The source, prepared, and staged dependency audits passed with zero vulnerabilities. Expo consumer compatibility, mobile checks, and native preparation validation passed.
+  Final `make ci` passed with the repository-pinned Gateway v9.1.0.
+  `mobile/package-lock.json` SHA-256 changed from `bceb444ae62372e51e6e71c0c3d186d1093bdaacef916d6fccd4304fbb9b2d70` to `149efb64df7c2a415188cb9b40d5a6aa3f5d82bb1787790db7bfbc223e07aacf`.
+  `mobile/prepared/package-lock.json` SHA-256 changed from `00d0d4486d9669470899c9d0967d412fa736bc7682d2485f9ed0b89bfe5113f7` to `e59bd731c6a0aac0dfdea6419d01fe5e4dcd1695d2bd68349c299a095d410ef6`.
+  Changed files include both mobile package manifests and locks, both mobile config validators, `mobile/scripts/glob-compatibility.test.mjs`, `mobile/prepared/native-preparation.json`, and this tracker.
+
+- [x] [B181] (P1) Restore mobile dependency CI with patched glob and cross-spawn.
+  The F026 `make ci` run at `5cfe7a56ca1c` reached `make mobile-glob-compatibility-check` and the package audit failed.
+  Both tracked lockfiles resolve glob 14.0.2 (GHSA-qxr8-q827-836c) and cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m).
+  Both updated lockfiles resolve glob 14.0.6, cross-spawn 7.1.2, minimatch 11.0.5, and its matcher dependency 1.1.0. The source and prepared overrides and native preparation record agree.
+  The mobile dependency audit reported zero vulnerabilities in all three installations. Expo consumer compatibility, mobile checks, and preparation validation passed.
+  Final `make ci` passed with the repository-pinned Gateway v9.1.0.
+  `mobile/package-lock.json` SHA-256 changed from `d87c2c6aa4991cb59d75177d8254fe8cd9cb9f49cd424a2df0a221f9d05ec2cc` to `bceb444ae62372e51e6e71c0c3d186d1093bdaacef916d6fccd4304fbb9b2d70`.
+  `mobile/prepared/package-lock.json` SHA-256 changed from `29958d08c017a63f4455b279dd05755d23c8ddebaf9d4cc0dcd16eded8a959d5` to `00d0d4486d9669470899c9d0967d412fa736bc7682d2485f9ed0b89bfe5113f7`.
+  Changed files include both mobile package manifests and locks, both mobile config validators, `mobile/scripts/glob-compatibility.test.mjs`, `mobile/prepared/native-preparation.json`, and this tracker.
+
 - [ ] [B180] Keep mobile app header controls clear at the largest text size.
   On the 375-point iPhone SE simulator running iOS 27.0, select the largest accessibility text size and open the dashboard or Statistics.
   The LoopAware wordmark overlaps the Statistics or Dashboard icon, and the account avatar initial clips inside its button.
@@ -5443,6 +5470,24 @@ Pull request delivery remains separate.
   - Remaining before closing M001: decide pagination or rollup strategy for unbounded message/subscriber/Sentry issue lists and all-row attribution/device scans, then capture before/after `EXPLAIN` evidence for each additional query rewrite.
 
 ## Features
+
+- [x] [F027] {B182,F026} Sort the site rows in portfolio traffic reports.
+  Sort by visits, unique visitors, or site name in either direction. Default to visits with the highest count first.
+  Use the existing web column headings and one compact mobile Sort menu.
+  Apply the chosen order to site rows after a date-range change or return to the report.
+  Verify both directions, ties, and the accessible sort state in browser and mobile app-flow tests.
+  The browser and mobile tests reproduced the missing controls. All ten report browser cases and 120 iOS and Android app-flow cases passed, including keyboard sorting, menu checkmarks, focus restoration, and date-range changes. Browser and mobile type checks passed.
+  Final `make ci` passed with all 499 browser and API integration cases.
+  Changed files include `web/app/index.html`, `mobile/App.tsx`, `mobile/src/modal-menu.ts` (renamed from `mobile/src/account-menu.ts`), `mobile/scripts/test-app-flow.mjs`, `tests/specs/dashboard-report-trend.spec.js`, `docs/dashboard.md`, and this tracker.
+
+- [x] [F026] {B181,I021,I065,F023,F024} Select a date range for portfolio traffic reports.
+  Offer 30 days, 7 days, and 1 day on web Reports and mobile Statistics. Default to 30 days.
+  Apply the selected range to the preview totals, trend, and site rows through the existing portfolio endpoint.
+  Keep the preview range during navigation and apply it independently of the site dashboard interval and email schedules.
+  Browser and mobile tests reproduced the missing selector. The focused tests cover the selected report, obsolete responses, and return navigation.
+  The final focused checks passed nine report browser cases, 118 mobile app-flow cases, mobile API boundary checks, and browser and mobile type checks.
+  Final `make ci` passed with 498 browser and API cases. The browser cases confirm narrow layout, custom report scope, and cancellation of an obsolete preview request.
+  Changed files: `web/app/index.html`, `mobile/App.tsx`, `mobile/src/api.ts`, `mobile/src/types.ts`, `mobile/scripts/test-app-flow.mjs`, `mobile/scripts/test-api-boundaries.mjs`, `tests/specs/dashboard-report-trend.spec.js`, `docs/dashboard.md`, and this tracker.
 
 - [x] [F024] (P1) Open web reports from the account header
   Goal:

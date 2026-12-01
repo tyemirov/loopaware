@@ -28,7 +28,7 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { LoopAwareApiClient, LoopAwareApiError } from "./src/api";
-import { useAccountMenu } from "./src/account-menu";
+import { useModalMenu } from "./src/modal-menu";
 import { useAccountPhoto, useResourceImage } from "./src/avatar";
 import { ThemeProvider, useTheme, palettes, type ThemeColors } from "./src/theme";
 import { AuthController } from "./src/auth";
@@ -39,6 +39,7 @@ import type {
   DashboardTab,
   FeedbackMessage,
   LocationPoint,
+  PortfolioTrafficDays,
   VisibleTrafficReport,
   SentryIssue,
   Site,
@@ -53,6 +54,24 @@ const statisticsMinWidthForColumns = 260;
 const statisticsTotalGap = 8;
 const statisticsTotalPadding = 8;
 const statisticsTotalBorderWidth = 1;
+const defaultStatisticsDays = 30;
+const statisticsIntervals: Array<{ key: PortfolioTrafficDays; label: string; accessibilityLabel: string }> = [
+  { key: defaultStatisticsDays, label: "30d", accessibilityLabel: "30 days" },
+  { key: 7, label: "7d", accessibilityLabel: "7 days" },
+  { key: 1, label: "1d", accessibilityLabel: "1 day" },
+];
+const statisticsSortCriteria = [
+  { key: "visit_count", label: "Visits", initialDirection: "descending" },
+  { key: "unique_visitor_count", label: "Unique visitors", initialDirection: "descending" },
+  { key: "site_name", label: "Site name", initialDirection: "ascending" },
+] as const;
+type StatisticsSort = { key: typeof statisticsSortCriteria[number]["key"]; direction: "ascending" | "descending" };
+type StatisticsPreferences = { days: PortfolioTrafficDays; sort: StatisticsSort };
+const defaultStatisticsPreferences: StatisticsPreferences = {
+  days: defaultStatisticsDays,
+  sort: { key: "visit_count", direction: "descending" },
+};
+const reportSiteNameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 const selectedSiteStorageKey = "loopaware.mobile.selectedSiteId";
 const dashboardTabs: Array<{ key: DashboardTab; label: string }> = [
   { key: "overview", label: "Overview" },
@@ -116,6 +135,16 @@ function AppContent() {
     dashboardScroll.current?.scrollTo({ y: tabBarTop.current, animated: false });
   };
   const [trafficInterval, setTrafficInterval] = useState<TrafficInterval>("30days");
+  const [statisticsView, setStatisticsView] = useState<(StatisticsPreferences & { accountEmail: string }) | null>(null);
+  const statisticsPreferences = statisticsView && statisticsView.accountEmail === account?.email ? statisticsView : defaultStatisticsPreferences;
+  const updateStatisticsPreferences = (changes: Partial<StatisticsPreferences>) => {
+    const accountEmail = account!.email;
+    setStatisticsView(current => ({
+      ...(current?.accountEmail === accountEmail ? current : defaultStatisticsPreferences),
+      ...changes,
+      accountEmail,
+    }));
+  };
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -165,6 +194,7 @@ function AppContent() {
         if (!currentAccount) {
           setStatus("signedOut");
           setAccount(null);
+          setStatisticsView(null);
           setSites(null);
           setSelectedSiteId(null);
           setSiteDashboard(null);
@@ -261,6 +291,7 @@ function AppContent() {
     try {
       await authController.signOut();
       setAccount(null);
+      setStatisticsView(null);
       setSites(null);
       setSelectedSiteId(null);
       setSiteDashboard(null);
@@ -320,7 +351,9 @@ function AppContent() {
           <SettingsScreen account={account!} sites={sites} busy={busy} errorMessage={errorMessage}
             onBack={() => setScreen("dashboard")} onSignOut={handleSignOut} />
         ) : screen === "statistics" ? (
-          <StatisticsScreen key={account!.email} apiClient={apiClient}
+          <StatisticsScreen key={account!.email} apiClient={apiClient} days={statisticsPreferences.days} sort={statisticsPreferences.sort}
+            onDaysChange={days => updateStatisticsPreferences({ days })}
+            onSortChange={sort => updateStatisticsPreferences({ sort })}
             header={<Header account={account!} apiClient={apiClient} screen="statistics"
               onStatistics={() => setScreen("dashboard")} onSettings={() => {
                 setScreen("settings");
@@ -415,7 +448,10 @@ function Header(props: { account: Account; apiClient: LoopAwareApiClient; onSett
   const { styles, colors } = useAppStyles();
   const avatar = useRef<View>(null);
   const menuItem = useRef<View>(null);
-  const menu = useAccountMenu(props.onSettings, () => focusNative(avatar.current));
+  const menu = useModalMenu<"avatar" | "settings">(destination => {
+    if (destination === "settings") props.onSettings();
+    else focusNative(avatar.current);
+  });
   return (
     <View style={styles.header}>
       <View style={styles.brandRowCompact}>
@@ -1065,11 +1101,30 @@ function SentrySection(props: { issues: SentryIssue[]; site: Site; headingFocus:
   );
 }
 
-function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.ReactNode; onSelectSite: (site: Site) => void }) {
+function StatisticsScreen(props: {
+  apiClient: LoopAwareApiClient;
+  days: PortfolioTrafficDays;
+  sort: StatisticsSort;
+  header: React.ReactNode;
+  onDaysChange: (days: PortfolioTrafficDays) => void;
+  onSortChange: (sort: StatisticsSort) => void;
+  onSelectSite: (site: Site) => void;
+}) {
   const { styles } = useAppStyles();
   const { width, fontScale } = useWindowDimensions();
   const useColumns = width >= statisticsMinWidthForColumns * fontScale;
   const [report, setReport] = useState<VisibleTrafficReport | null>(null);
+  const selectedReport = report?.days === props.days ? report : null;
+  const sortedSites = useMemo(() => {
+    if (!selectedReport) return [];
+    const { key, direction } = props.sort;
+    const sign = direction === "ascending" ? 1 : -1;
+    return [...selectedReport.sites].sort((left, right) => {
+      const nameOrder = reportSiteNameCollator.compare(left.site_name, right.site_name);
+      const order = key === "site_name" ? nameOrder : left[key] - right[key];
+      return sign * order || nameOrder || left.site_id.localeCompare(right.site_id);
+    });
+  }, [selectedReport, props.sort]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openingSite, setOpeningSite] = useState<string | null>(null);
@@ -1089,7 +1144,7 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
       const request = ++generation.current;
       setLoading(true);
       try {
-        const nextReport = await props.apiClient.visibleTrafficReport();
+        const nextReport = await props.apiClient.visibleTrafficReport(props.days);
         if (mounted.current && request === generation.current) { setReport(nextReport); setError(null); }
       } catch (error) {
         if (mounted.current && request === generation.current) setError(errorToMessage(error));
@@ -1116,7 +1171,13 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
       clearTimeout(synchronizationTimer);
       subscription.remove();
     };
-  }, [props.apiClient]);
+  }, [props.apiClient, props.days]);
+  const selectDays = (days: PortfolioTrafficDays) => {
+    if (days === props.days) return;
+    setLoading(true);
+    setError(null);
+    props.onDaysChange(days);
+  };
   const openSite = async (siteID: string) => {
     setOpeningSite(siteID);
     setError(null);
@@ -1136,12 +1197,14 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
     {props.header}
     {/* React Native can retain stale text measurements after a system font-scale change. */}
     <Section key={fontScale} title="All-sites traffic" headingFocus={{ requested: focusHeading, onFocused: () => setFocusHeading(false) }}>
+      <SegmentedControl items={statisticsIntervals} selectedKey={props.days} onChange={selectDays} />
       {error ? <StatusBanner message={error} /> : null}
       {loading ? <InlineLoading /> : null}
-      {report ? <>
-        <StatisticsTotals report={report} allowColumns={useColumns} />
-        {report.sites.length ? <View>
-          {report.sites.map(site => {
+      {selectedReport ? <>
+        <StatisticsTotals report={selectedReport} allowColumns={useColumns} />
+        {sortedSites.length ? <View>
+          {sortedSites.length > 1 ? <StatisticsSortControl sort={props.sort} onChange={props.onSortChange} /> : null}
+          {sortedSites.map(site => {
             const counts = `${formatCount(site.visit_count)} visits · ${formatCount(site.unique_visitor_count)} unique`;
             return <Pressable key={site.site_id} accessibilityRole="button" accessibilityLabel={`Open site ${site.site_name}`}
               accessibilityHint="Open this site's overview" accessibilityValue={{ text: counts }} disabled={openingSite !== null}
@@ -1160,13 +1223,69 @@ function StatisticsScreen(props: { apiClient: LoopAwareApiClient; header: React.
   </ScrollView>;
 }
 
+function StatisticsSortControl({ sort, onChange }: { sort: StatisticsSort; onChange: (selection: StatisticsSort) => void }) {
+  const { styles } = useAppStyles();
+  const trigger = useRef<View>(null);
+  const heading = useRef<Text>(null);
+  const menu = useModalMenu<"sort">(() => focusNative(trigger.current));
+  const close = () => menu.close("sort");
+  const selectedCriterion = statisticsSortCriteria.find(option => option.key === sort.key)!;
+  const directions = sort.key === "site_name"
+    ? [{ key: "ascending", label: "A–Z" }, { key: "descending", label: "Z–A" }] as const
+    : [{ key: "descending", label: "Highest first" }, { key: "ascending", label: "Lowest first" }] as const;
+  const selectedDirection = directions.find(option => option.key === sort.direction)!;
+
+  return <>
+    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Sort" accessibilityState={{ expanded: menu.visible }}
+      accessibilityValue={{ text: `${selectedCriterion.label}, ${selectedDirection.label}` }}
+      style={styles.reportSortTrigger} onPress={menu.open}>
+      <Text style={styles.labelText}>Sort</Text>
+    </Pressable>
+    <Modal visible={menu.visible} transparent animationType="none" onRequestClose={close}
+      onShow={() => focusNative(heading.current)} onDismiss={menu.onDismiss}>
+      <SafeAreaView style={[styles.menuOverlay, styles.reportSortOverlay]} accessibilityViewIsModal onAccessibilityEscape={close}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close sorting menu" style={styles.menuBackdrop} onPress={close} />
+        <View style={styles.reportSortMenu}>
+          <ScrollView style={styles.reportSortScroll} contentContainerStyle={styles.reportSortContent}>
+            <Text ref={heading} accessibilityRole="header" style={styles.labelText}>Sort by</Text>
+            <View accessibilityRole="radiogroup">
+              {statisticsSortCriteria.map(option => <StatisticsSortOption key={option.key} label={option.label}
+                selected={option.key === sort.key} onPress={() => {
+                  if (option.key !== sort.key) onChange({ key: option.key, direction: option.initialDirection });
+                  close();
+                }} />)}
+            </View>
+            <Text accessibilityRole="header" style={styles.labelText}>Order</Text>
+            <View accessibilityRole="radiogroup">
+              {directions.map(option => <StatisticsSortOption key={option.key} label={option.label}
+                selected={option.key === sort.direction} onPress={() => {
+                  onChange({ key: sort.key, direction: option.key });
+                  close();
+                }} />)}
+            </View>
+          </ScrollView>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  </>;
+}
+
+function StatisticsSortOption({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const { styles } = useAppStyles();
+  return <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected, selected }}
+    style={styles.reportSortOption} onPress={onPress}>
+    <Text style={[styles.valueText, styles.reportSortOptionLabel]}>{label}</Text>
+    {selected ? <Text style={styles.secondaryButtonText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">✓</Text> : null}
+  </Pressable>;
+}
+
 function StatisticsTotals({ report, allowColumns }: { report: VisibleTrafficReport; allowColumns: boolean }) {
   const { styles } = useAppStyles();
   const [summaryWidth, setSummaryWidth] = useState(0);
   const [measurement, setMeasurement] = useState<{ key: string; width: number } | null>(null);
   const totals = [
     { label: "Visitors", value: formatCount(report.unique_visitor_count), detail: "Recorded unique" },
-    { label: "Visits", value: formatCount(report.visit_count), detail: "Last 30 days" },
+    { label: "Visits", value: formatCount(report.visit_count), detail: `Last ${report.days} ${report.days === 1 ? "day" : "days"}` },
     { label: "Sites", value: formatCount(report.site_count) },
   ];
 
@@ -1380,14 +1499,19 @@ function DataBar(props: { label: string; value: number; maxValue: number; measur
   );
 }
 
-function SegmentedControl<T extends string>(props: { items: Array<{ key: T; label: string }>; selectedKey: T; onChange: (key: T) => void }) {
+function SegmentedControl<T extends string | number>(props: {
+  items: Array<{ key: T; label: string; accessibilityLabel?: string }>;
+  selectedKey: T;
+  onChange: (key: T) => void;
+}) {
   const { styles, colors } = useAppStyles();
   return (
     <View style={styles.segmentedControl}>
       {props.items.map((item) => {
         const selected = item.key === props.selectedKey;
         return (
-          <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected }} style={[styles.segmentButton, selected && styles.segmentButtonActive]} onPress={() => props.onChange(item.key)}>
+          <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.accessibilityLabel} accessibilityState={{ selected }}
+            style={[styles.segmentButton, selected && styles.segmentButtonActive]} onPress={() => props.onChange(item.key)}>
             <Text style={[styles.segmentButtonText, selected && styles.segmentButtonTextActive]}>{item.label}</Text>
           </Pressable>
         );
@@ -1483,6 +1607,13 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   reportSiteNameColumn: { flex: 1 },
   reportSiteCounts: { fontVariant: ["tabular-nums"] },
   reportSiteCountsColumn: { flexShrink: 1, maxWidth: "58%", textAlign: "right" },
+  reportSortTrigger: { alignSelf: "flex-end", minWidth: 44, minHeight: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
+  reportSortOverlay: { alignItems: "center", justifyContent: "center" },
+  reportSortMenu: { width: "100%", maxWidth: 320, maxHeight: "100%", borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  reportSortScroll: { flexGrow: 0 },
+  reportSortContent: { padding: 16, gap: 4 },
+  reportSortOption: { minHeight: 44, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  reportSortOptionLabel: { flexShrink: 1 },
   avatar: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.roleSurface, borderWidth: 1, borderColor: colors.teal },
   avatarContent: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
   avatarImage: { position: "absolute", width: 42, height: 42, borderRadius: 21 },

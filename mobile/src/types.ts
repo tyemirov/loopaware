@@ -303,8 +303,11 @@ export type PortfolioTrafficSite = {
   unique_visitor_count: number;
 };
 
+export type PortfolioTrafficDays = 1 | 7 | 30;
+
 export type VisibleTrafficReport = {
   scope: "visible";
+  days: PortfolioTrafficDays;
   site_count: number;
   visit_count: number;
   unique_visitor_count: number;

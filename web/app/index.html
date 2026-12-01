@@ -153,6 +153,32 @@
       .session-timeout-banner {
         z-index: 1300;
       }
+      .report-site-sort-button {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        width: 100%;
+        padding: 0.5rem;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      .text-end > .report-site-sort-button {
+        justify-content: flex-end;
+      }
+      .report-site-sort-button:hover {
+        text-decoration: underline;
+      }
+      .report-site-sort-button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -2px;
+      }
+      .report-site-sort-arrow {
+        inline-size: 0.75rem;
+        font-size: 0.8em;
+        text-align: center;
+      }
       .traffic-chart {
         position: relative;
         min-height: 9rem;
@@ -1244,35 +1270,53 @@
               <div class="card shadow-sm">
                 <div class="card-header">
                   <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <div class="d-flex align-items-center gap-2">
+                    <div class="d-flex align-items-center flex-wrap gap-2">
                       <h2 class="h5 mb-0">Report preview</h2>
                       <span id="all-sites-visit-count" class="badge bg-secondary d-none"></span>
                       <span id="all-sites-unique-visitor-count" class="badge bg-secondary d-none"></span>
                       <span id="all-sites-site-count" class="badge bg-secondary d-none"></span>
                     </div>
-                    <div id="all-sites-traffic-status" class="d-none py-1 px-2 small"></div>
+                    <div class="d-flex align-items-center gap-2">
+                      <label class="small" for="all-sites-traffic-days">Date range</label>
+                      <select id="all-sites-traffic-days" class="form-select form-select-sm w-auto" disabled>
+                        <option value="30" selected>Last 30 days</option>
+                        <option value="7">Last 7 days</option>
+                        <option value="1">Last 1 day</option>
+                      </select>
+                    </div>
                   </div>
+                  <div id="all-sites-traffic-status" class="d-none small mt-2" role="status"></div>
                 </div>
-                <div class="card-body">
+                <div id="all-sites-traffic-preview-content" class="card-body d-none">
                   <div class="row g-3 mb-3">
                     <div class="col-12">
                       <p class="text-muted small mb-2">Visit trend</p>
                       <div id="all-sites-traffic-trend-chart" class="traffic-chart border rounded p-2"></div>
                     </div>
                   </div>
-                  <p class="text-muted small mb-2">Sites</p>
                   <div class="table-responsive">
                     <table class="table table-striped table-hover align-middle">
+                      <caption class="caption-top text-muted small p-0 pb-2">Sites<span class="visually-hidden">. Select a column heading to sort. Select it again to reverse the order.</span></caption>
                       <thead class="table-light">
                         <tr>
-                          <th scope="col">Site</th>
-                          <th scope="col" class="text-end">Visits</th>
-                          <th scope="col" class="text-end">Unique</th>
+                          <th scope="col" class="p-0">
+                            <button type="button" class="report-site-sort-button" data-report-site-sort="site_name">
+                              Site<span class="report-site-sort-arrow" aria-hidden="true"></span>
+                            </button>
+                          </th>
+                          <th scope="col" class="p-0 text-end">
+                            <button type="button" class="report-site-sort-button" data-report-site-sort="visit_count">
+                              Visits<span class="report-site-sort-arrow" aria-hidden="true"></span>
+                            </button>
+                          </th>
+                          <th scope="col" class="p-0 text-end">
+                            <button type="button" class="report-site-sort-button" data-report-site-sort="unique_visitor_count">
+                              Unique<span class="report-site-sort-arrow" aria-hidden="true"></span>
+                            </button>
+                          </th>
                         </tr>
                       </thead>
-                      <tbody id="all-sites-traffic-sites-table-body">
-                        <tr><td colspan="3" class="text-center text-muted">No sites yet.</td></tr>
-                      </tbody>
+                      <tbody id="all-sites-traffic-sites-table-body"></tbody>
                     </table>
                   </div>
                 </div>
@@ -1807,6 +1851,9 @@
         var allSitesUniqueVisitorCountElement = document.getElementById('all-sites-unique-visitor-count');
         var allSitesSiteCountElement = document.getElementById('all-sites-site-count');
         var allSitesTrafficStatusElement = document.getElementById('all-sites-traffic-status');
+        var allSitesTrafficDaysSelect = document.getElementById('all-sites-traffic-days');
+        var allSitesTrafficPreviewContent = document.getElementById('all-sites-traffic-preview-content');
+        var allSitesTrafficSortButtons = allSitesTrafficPreviewContent.querySelectorAll('[data-report-site-sort]');
         var allSitesTrafficTrendChart = document.getElementById('all-sites-traffic-trend-chart');
         var allSitesTrafficSitesTableBody = document.getElementById('all-sites-traffic-sites-table-body');
         var allSitesTrafficReportEnabledInput = document.getElementById('all-sites-traffic-report-enabled');
@@ -1979,6 +2026,10 @@
         var trafficIntervalSevenDaysValue = '7days';
         var trafficIntervalThirtyDaysValue = '30days';
         var trafficIntervalValues = [trafficIntervalOneDayValue, trafficIntervalSevenDaysValue, trafficIntervalThirtyDaysValue, trafficIntervalAllValue];
+        var reportSiteAscending = 'ascending';
+        var reportSiteDescending = 'descending';
+        var reportSiteNameSort = 'site_name';
+        var reportSiteNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
         var state = {
           user: null,
@@ -1995,6 +2046,7 @@
           siteHealthMonitors: {},
           portfolioTrafficReportSchedule: null,
           portfolioTrafficReport: null,
+          portfolioSiteSort: { key: 'visit_count', direction: reportSiteDescending },
           globalTrafficAvailableSites: [],
           globalTrafficReports: [],
           globalTrafficReportsLoaded: false,
@@ -2003,6 +2055,7 @@
           siteSentryDetails: {},
           selectedSentryIssueId: ''
         };
+        // An included-site edit blocks the preview until a definition save succeeds.
         var globalTrafficReportSaves = new Map();
         var siteAutosaveDelayMilliseconds = 800;
         var siteAutosaveTimerId = null;
@@ -2024,6 +2077,8 @@
         var allSitesTrafficReportAutosaveTimerId = null;
         var allSitesTrafficReportAutosavePending = false;
         var allSitesTrafficReportAutosaveRequest = null;
+        var allSitesTrafficPreviewRequest = null;
+        var allSitesTrafficLoadingMessage = 'Loading report…';
         var defaultGlobalTrafficReportId = 'all-sites-traffic';
         var dashboardViewSite = 'site';
         var dashboardViewAllSitesTraffic = 'all-sites-traffic';
@@ -3637,24 +3692,19 @@
             }
           }
         }
-        function setAllSitesTrafficCounts(total, unique, siteCount) {
+        function setAllSitesTrafficCounts(report) {
           if (allSitesVisitCountElement) {
-            allSitesVisitCountElement.classList.remove('d-none');
-            allSitesVisitCountElement.textContent = total + ' visits';
+            allSitesVisitCountElement.classList.toggle('d-none', !report);
+            allSitesVisitCountElement.textContent = report ? report.visit_count + ' visits' : '';
           }
           if (allSitesUniqueVisitorCountElement) {
-            allSitesUniqueVisitorCountElement.classList.remove('d-none');
-            allSitesUniqueVisitorCountElement.textContent = unique + ' unique';
+            allSitesUniqueVisitorCountElement.classList.toggle('d-none', !report);
+            allSitesUniqueVisitorCountElement.textContent = report ? report.unique_visitor_count + ' unique' : '';
           }
           if (allSitesSiteCountElement) {
-            var normalizedSiteCount = typeof siteCount === 'number' && siteCount > 0 ? siteCount : 0;
-            if (normalizedSiteCount === 0) {
-              allSitesSiteCountElement.classList.add('d-none');
-              allSitesSiteCountElement.textContent = '';
-            } else {
-              allSitesSiteCountElement.classList.remove('d-none');
-              allSitesSiteCountElement.textContent = normalizedSiteCount + (normalizedSiteCount === 1 ? ' site' : ' sites');
-            }
+            var siteCount = report ? report.site_count : 0;
+            allSitesSiteCountElement.classList.toggle('d-none', siteCount === 0);
+            allSitesSiteCountElement.textContent = siteCount > 0 ? globalTrafficReportSiteCountLabel(siteCount) : '';
           }
         }
 
@@ -3663,9 +3713,7 @@
             return state.globalTrafficAvailableSites.map(function(site) {
               return {
                 site_id: site.site_id || '',
-                site_name: site.site_name || site.site_id || '',
-                visit_count: Number(site.visit_count) || 0,
-                unique_visitor_count: site.unique_visitor_count
+                site_name: site.site_name || site.site_id || ''
               };
             }).filter(function(site) {
               return site.site_id;
@@ -3674,9 +3722,7 @@
           return state.sites.map(function(site) {
             return {
               site_id: site.id || '',
-              site_name: site.name || site.id || '',
-              visit_count: Number(site.visit_count) || 0,
-              unique_visitor_count: site.unique_visitor_count === null ? 0 : site.unique_visitor_count
+              site_name: site.name || site.id || ''
             };
           }).filter(function(site) {
             return site.site_id;
@@ -3687,9 +3733,7 @@
           return (Array.isArray(rawSites) ? rawSites : []).map(function(site) {
             return {
               site_id: site && typeof site.site_id === 'string' ? site.site_id : '',
-              site_name: site && typeof site.site_name === 'string' ? site.site_name : '',
-              visit_count: site && typeof site.visit_count === 'number' ? site.visit_count : 0,
-              unique_visitor_count: site && typeof site.unique_visitor_count === 'number' ? site.unique_visitor_count : 0
+              site_name: site && typeof site.site_name === 'string' ? site.site_name : ''
             };
           }).filter(function(site) {
             return site.site_id;
@@ -3829,6 +3873,11 @@
         function applyGlobalTrafficReportsPayload(payload) {
           state.globalTrafficAvailableSites = normalizeGlobalTrafficAvailableSites(payload && payload.available_sites);
           var availableIds = getGlobalTrafficAvailableSiteIds();
+          var drafts = new Map(state.globalTrafficReports.filter(function(report) {
+            return globalTrafficReportSaves.get(report.id)?.previewStatus;
+          }).map(function(report) {
+            return [report.id, report];
+          }));
           var reports = [];
           var seenReportIds = {};
           (payload && Array.isArray(payload.reports) ? payload.reports : []).forEach(function(report, index) {
@@ -3836,7 +3885,8 @@
             if (!normalized || seenReportIds[normalized.id]) {
               return;
             }
-            reports.push(normalized);
+            var draft = drafts.get(normalized.id);
+            reports.push(draft ? normalizeGlobalTrafficReportDefinition(draft, index, availableIds) : normalized);
             seenReportIds[normalized.id] = true;
           });
           if (!seenReportIds[defaultGlobalTrafficReportId]) {
@@ -3993,7 +4043,7 @@
 
           availableSites.forEach(function(site) {
             var item = document.createElement('label');
-            item.className = 'list-group-item d-flex justify-content-between align-items-center gap-3';
+            item.className = 'list-group-item';
 
             var leftSide = document.createElement('span');
             leftSide.className = 'd-flex align-items-center gap-2 text-truncate';
@@ -4012,42 +4062,21 @@
             leftSide.appendChild(nameElement);
             item.appendChild(leftSide);
 
-            var countElement = document.createElement('span');
-            countElement.className = 'badge bg-secondary flex-shrink-0';
-            countElement.textContent = String(Number(site.visit_count) || 0);
-            item.appendChild(countElement);
-
             globalTrafficReportSitesList.appendChild(item);
           });
         }
 
         function renderSelectedGlobalTrafficReportPreview() {
-          var report = selectedGlobalTrafficReport();
-          var loadedReport = state.portfolioTrafficReport && state.portfolioTrafficReport.report_id === report.id ? state.portfolioTrafficReport : null;
-          if (loadedReport) {
-            setAllSitesTrafficCounts(loadedReport.visit_count, loadedReport.unique_visitor_count, loadedReport.site_count);
-            renderAllSitesTrafficSites(loadedReport.sites || []);
-            renderAllSitesTrendChart(loadedReport.trend || []);
+          var report = state.portfolioTrafficReport;
+          setAllSitesTrafficCounts(report);
+          allSitesTrafficPreviewContent.classList.toggle('d-none', !report);
+          if (!report) {
+            allSitesTrafficTrendChart.replaceChildren();
+            allSitesTrafficSitesTableBody.replaceChildren();
             return;
           }
-          var availableSites = getGlobalTrafficAvailableSites();
-          var selectedIds = globalTrafficReportSiteIds(report);
-          var selectedLookup = {};
-          selectedIds.forEach(function(siteId) {
-            selectedLookup[siteId] = true;
-          });
-          var selectedSites = availableSites.filter(function(site) {
-            return selectedLookup[site.site_id] === true;
-          });
-          var totalVisits = selectedSites.reduce(function(total, site) {
-            return total + (Number(site.visit_count) || 0);
-          }, 0);
-          var uniqueVisitors = selectedSites.reduce(function(total, site) {
-            return total + site.unique_visitor_count;
-          }, 0);
-          setAllSitesTrafficCounts(totalVisits, uniqueVisitors, selectedSites.length);
-          renderAllSitesTrafficSites(selectedSites);
-          renderAllSitesTrendChart([]);
+          renderAllSitesTrafficSites(report.sites);
+          renderAllSitesTrendChart(report.trend);
         }
 
         function updateGlobalTrafficReportSchedulePanel() {
@@ -4116,7 +4145,7 @@
           loadAllSitesTrafficReportSchedule();
         }
 
-        function saveSelectedGlobalTrafficReportDefinition() {
+        function saveSelectedGlobalTrafficReportDefinition({ sitesChanged = false } = {}) {
           var report = selectedGlobalTrafficReport();
           if (isDefaultGlobalTrafficReport(report)) {
             return Promise.resolve(null);
@@ -4130,7 +4159,9 @@
             site_ids: globalTrafficReportSiteIds(report)
           };
           var body = JSON.stringify(payload);
-          var previousSave = globalTrafficReportSaves.get(report.id) || Promise.resolve();
+          var previousSave = globalTrafficReportSaves.get(report.id);
+          var refreshPreview = sitesChanged || Boolean(previousSave?.previewStatus);
+          var save = { promise: null, previewStatus: refreshPreview ? 'Saving report…' : '' };
           function sendDefinition() {
             return fetchJSON(endpoint, {
               method: 'PUT',
@@ -4140,25 +4171,40 @@
               body: body
             });
           }
-          var save = previousSave.then(sendDefinition, sendDefinition).then(function(responsePayload) {
+          save.promise = Promise.resolve(previousSave?.promise).then(sendDefinition, sendDefinition).then(function(responsePayload) {
             if (globalTrafficReportSaves.get(report.id) !== save) {
-              return null;
+              return;
             }
-            var savedReport = replaceGlobalTrafficReport(responsePayload);
-            if (state.selectedGlobalTrafficReportId === report.id) {
+            if (responsePayload?.id !== report.id) {
+              throw new Error('The saved report did not match the selected report.');
+            }
+            replaceGlobalTrafficReport(responsePayload);
+            globalTrafficReportSaves.delete(report.id);
+            if (isAllSitesTrafficView() && state.selectedGlobalTrafficReportId === report.id) {
               renderGlobalTrafficReportSurface();
+              if (refreshPreview) {
+                loadAllSitesTrafficStats();
+              }
             }
-            return savedReport;
           }).catch(function(error) {
-            showAllSitesTrafficStatus(error.message || buttonLabels.save_failed || '');
+            if (globalTrafficReportSaves.get(report.id) === save) {
+              var message = error.message && error.message !== statusMessages.load_failed ? error.message : 'Could not save report changes.';
+              if (refreshPreview) {
+                save.previewStatus = message;
+              } else {
+                globalTrafficReportSaves.delete(report.id);
+              }
+              if (isAllSitesTrafficView() && state.selectedGlobalTrafficReportId === report.id) {
+                showAllSitesTrafficStatus(message);
+              }
+            }
             throw error;
           });
           globalTrafficReportSaves.set(report.id, save);
-          return save.finally(function() {
-            if (globalTrafficReportSaves.get(report.id) === save) {
-              globalTrafficReportSaves.delete(report.id);
-            }
-          });
+          if (refreshPreview) {
+            loadAllSitesTrafficStats();
+          }
+          return save.promise;
         }
 
         function updateSelectedGlobalTrafficReportName(value, persist) {
@@ -4183,15 +4229,10 @@
             return;
           }
           report.site_ids = normalizeGlobalTrafficReportSiteIds(siteIds, getGlobalTrafficAvailableSiteIds());
-          state.portfolioTrafficReport = null;
-          renderGlobalTrafficReportSurface();
-          saveSelectedGlobalTrafficReportDefinition().then(function(savedReport) {
-            if (savedReport && state.selectedGlobalTrafficReportId === savedReport.id) {
-              loadAllSitesTrafficStats();
-            }
-          }).catch(function() {
+          saveSelectedGlobalTrafficReportDefinition({ sitesChanged: true }).catch(function() {
             return null;
           });
+          renderGlobalTrafficReportSurface();
         }
 
         function handleGlobalTrafficReportSiteToggle(siteId, checked) {
@@ -4833,6 +4874,9 @@
             return;
           }
           dashboardViewCurrentKey = normalizedView;
+          if (!isAllSitesTrafficView()) {
+            allSitesTrafficPreviewRequest?.abort();
+          }
           applyDashboardViewVisibility();
         }
 
@@ -6886,11 +6930,36 @@
           });
         }
 
+        function setAllSitesTrafficSort(key) {
+          var current = state.portfolioSiteSort;
+          var ascending = key === current.key ? current.direction === reportSiteDescending : key === reportSiteNameSort;
+          state.portfolioSiteSort = { key: key, direction: ascending ? reportSiteAscending : reportSiteDescending };
+          renderAllSitesTrafficSites(state.portfolioTrafficReport.sites);
+        }
+
         function renderAllSitesTrafficSites(sites) {
-          var items = Array.isArray(sites) ? sites : [];
           if (!allSitesTrafficSitesTableBody) {
             return;
           }
+          var sort = state.portfolioSiteSort;
+          var ascending = sort.direction === reportSiteAscending;
+          allSitesTrafficSortButtons.forEach(function(button) {
+            var arrow = button.querySelector('.report-site-sort-arrow');
+            if (button.dataset.reportSiteSort === sort.key) {
+              button.parentElement.setAttribute('aria-sort', sort.direction);
+              arrow.textContent = ascending ? '↑' : '↓';
+            } else {
+              button.parentElement.removeAttribute('aria-sort');
+              arrow.textContent = '';
+            }
+          });
+          var items = Array.isArray(sites) ? sites.slice() : [];
+          var sign = ascending ? 1 : -1;
+          items.sort(function(left, right) {
+            var nameOrder = reportSiteNameCollator.compare(left.site_name, right.site_name);
+            var order = sort.key === reportSiteNameSort ? nameOrder : left[sort.key] - right[sort.key];
+            return sign * order || nameOrder || left.site_id.localeCompare(right.site_id);
+          });
           allSitesTrafficSitesTableBody.innerHTML = '';
           if (items.length === 0) {
             renderTrafficTableMessage(allSitesTrafficSitesTableBody, 'No sites yet.', 3);
@@ -6935,7 +7004,9 @@
           setDashboardView(dashboardViewAllSitesTraffic);
           state.portfolioTrafficReport = null;
           state.portfolioTrafficReportSchedule = null;
+          allSitesTrafficDaysSelect.disabled = true;
           renderGlobalTrafficReportSurface();
+          showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
           loadGlobalTrafficReports().then(function() {
             loadAllSitesTrafficStats();
             loadAllSitesTrafficReportSchedule();
@@ -8510,29 +8581,51 @@
       }
 
       function loadAllSitesTrafficStats() {
-        clearAllSitesTrafficStatus();
+        if (!isAllSitesTrafficView()) {
+          return;
+        }
+        allSitesTrafficPreviewRequest?.abort();
         state.portfolioTrafficReport = null;
-        renderGlobalTrafficReportSurface();
+        renderSelectedGlobalTrafficReportPreview();
         if (!apiPortfolioTrafficReportEndpoint) {
           showAllSitesTrafficStatus(statusMessages.load_failed || '');
           return;
         }
-        var viewSnapshot = dashboardViewCurrentKey;
-        var reportId = selectedGlobalTrafficReport().id || defaultGlobalTrafficReportId;
-        fetchJSON(globalTrafficReportScopedEndpoint(apiPortfolioTrafficReportEndpoint, reportId)).then(function(payload) {
-          if (dashboardViewCurrentKey !== viewSnapshot || !isAllSitesTrafficView() || selectedGlobalTrafficReport().id !== reportId) {
+        allSitesTrafficDaysSelect.disabled = false;
+        var reportId = selectedGlobalTrafficReport().id;
+        var save = globalTrafficReportSaves.get(reportId);
+        if (save?.previewStatus) {
+          showAllSitesTrafficStatus(save.previewStatus);
+          return;
+        }
+        showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
+        var days = Number(allSitesTrafficDaysSelect.value);
+        var endpoint = globalTrafficReportScopedEndpoint(apiPortfolioTrafficReportEndpoint, reportId) + '&days=' + days;
+        var request = new AbortController();
+        allSitesTrafficPreviewRequest = request;
+        Promise.resolve(save?.promise).then(function() {
+          if (!request.signal.aborted) {
+            return fetchJSON(endpoint, { signal: request.signal });
+          }
+        }).then(function(payload) {
+          if (request.signal.aborted) {
             return;
+          }
+          if (payload?.report_id !== reportId || payload.days !== days) {
+            throw new Error('The preview did not match the selected report and date range.');
           }
           state.portfolioTrafficReport = payload;
-          renderGlobalTrafficReportSurface();
+          renderSelectedGlobalTrafficReportPreview();
           clearAllSitesTrafficStatus();
         }).catch(function(error) {
-          if (dashboardViewCurrentKey !== viewSnapshot || !isAllSitesTrafficView() || selectedGlobalTrafficReport().id !== reportId) {
+          if (request.signal.aborted) {
             return;
           }
-          state.portfolioTrafficReport = null;
-          renderGlobalTrafficReportSurface();
           showAllSitesTrafficStatus(error.message || statusMessages.load_failed || '');
+        }).finally(function() {
+          if (allSitesTrafficPreviewRequest === request) {
+            allSitesTrafficPreviewRequest = null;
+          }
         });
       }
 
@@ -9557,6 +9650,12 @@
             if (target && target.checked) {
               setTrafficInterval(target.value);
             }
+          });
+        });
+        allSitesTrafficDaysSelect.addEventListener('change', loadAllSitesTrafficStats);
+        allSitesTrafficSortButtons.forEach(function(button) {
+          button.addEventListener('click', function() {
+            setAllSitesTrafficSort(button.dataset.reportSiteSort);
           });
         });
         if (trafficExportButton) {

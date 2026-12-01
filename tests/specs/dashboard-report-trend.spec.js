@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { resolveTestConfig } from '../helpers/config.js';
 import { buildSessionCookie } from '../helpers/auth.js';
-import { apiRequest, collectVisit, fetchPortfolioTrafficReport } from '../helpers/api.js';
+import { apiRequest, collectVisit, createPortfolioTrafficReport, fetchPortfolioTrafficReport } from '../helpers/api.js';
 import { buildAdminUser, buildUniqueEmail, buildUniqueOrigin, createTestSite, openDashboard } from '../helpers/fixtures.js';
 import { captureLocatorScreenshot, ensureScreenshotDirectory } from '../helpers/screenshot.js';
 
@@ -128,6 +128,247 @@ async function countRequest(site) {
   });
   expect(response.status).toBe(204);
 }
+
+/** @param {import('@playwright/test').Page} page */
+async function openEditableReport(page) {
+  const { owner, cookie, site } = await createDailyCountOwner();
+  const excludedSite = await createTestSite(config, cookie, {
+    name: 'Detailed report site', allowedOrigin: buildUniqueOrigin('editable-report'), ownerEmail: owner.email
+  });
+  const report = await createPortfolioTrafficReport(config, cookie, { name: 'Editable report', site_ids: [site.id, excludedSite.id] });
+  await openDashboard(page, config, owner);
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await page.getByRole('button', { name: /Editable report/ }).click();
+  const siteNames = page.locator('#all-sites-traffic-sites-table-body td:first-child');
+  await expect(siteNames).toHaveText([site.name, excludedSite.name]);
+
+  return {
+    site, report, siteNames,
+    checkbox: page.getByRole('checkbox', { name: excludedSite.name }),
+    definitionPath: `/api/reports/traffic/portfolio/reports/${report.id}`
+  };
+}
+
+test('report keeps failed included-site edits visible across date range changes and navigation', async ({ page }) => {
+  const { site, report, siteNames, checkbox, definitionPath } = await openEditableReport(page);
+  const range = page.getByRole('combobox', { name: 'Date range' });
+  const status = page.locator('#all-sites-traffic-status');
+  const saveError = 'Provide a report name and valid sites.';
+  const previewDays = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/reports/traffic/portfolio' && url.searchParams.get('report_id') === report.id) {
+      previewDays.push(url.searchParams.get('days'));
+    }
+  });
+  await page.route(`**${definitionPath}`, route => route.fulfill({
+    status: 400, json: { error: 'invalid_portfolio_traffic_report' }
+  }), { times: 1 });
+
+  await checkbox.uncheck();
+  await expect(status).toHaveText(saveError);
+  await range.selectOption('7');
+  await expect(status).toHaveText(saveError);
+  await expect(status).toBeVisible();
+  await expect(siteNames).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await expect(range).toBeEnabled();
+  await expect(range).toHaveValue('7');
+  await expect(status).toHaveText(saveError);
+  await expect(checkbox).not.toBeChecked();
+  await expect(siteNames).toHaveCount(0);
+
+  const nameInput = page.locator('#global-traffic-report-name');
+  await nameInput.fill('Recovered report');
+  await nameInput.blur();
+  await expect(siteNames).toHaveText([site.name]);
+  await expect(page.locator(reportChartSelector).locator('circle')).toHaveCount(14);
+  await expect(status).toBeHidden();
+  expect(previewDays).toEqual(['7']);
+});
+
+test('report preview refreshes after a rename queued behind an included-site change', async ({ page }) => {
+  const { site, siteNames, checkbox, definitionPath } = await openEditableReport(page);
+  const status = page.locator('#all-sites-traffic-status');
+  const definitionRoute = `**${definitionPath}`;
+  let releaseFirstWrite = () => {};
+  const firstWriteGate = new Promise(resolve => { releaseFirstWrite = () => resolve(undefined); });
+  let writes = 0;
+  await page.route(definitionRoute, async route => {
+    writes += 1;
+    if (writes === 1) {
+      await firstWriteGate;
+    }
+    await route.continue();
+  });
+
+  try {
+    const siteSave = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname === definitionPath);
+    await checkbox.uncheck();
+    expect((await siteSave).postDataJSON().site_ids).toEqual([site.id]);
+    await expect(status).toHaveText('Saving report…');
+    const name = 'Renamed report';
+    const nameSave = page.waitForResponse(response => response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname === definitionPath && response.request().postDataJSON().name === name);
+    const nameInput = page.locator('#global-traffic-report-name');
+    await nameInput.fill(name);
+    await nameInput.blur();
+    releaseFirstWrite();
+
+    expect((await nameSave).ok()).toBe(true);
+    await expect(siteNames).toHaveText([site.name]);
+    await expect(status).toBeHidden();
+  } finally {
+    releaseFirstWrite();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
+test('global report site columns sort in both directions and keep the order across date ranges', async ({ page }) => {
+  const { owner, cookie, site } = await createDailyCountOwner();
+  await countRequest(site);
+  const returningVisitor = randomUUID();
+  for (const [name, visitors] of /** @type {const} */ ([
+    ['Alpha repeat', [returningVisitor, returningVisitor, returningVisitor]],
+    ['Beta detail', [randomUUID()]],
+    ['Zulu reach', [randomUUID(), randomUUID()]],
+  ])) {
+    const detailed = await createTestSite(config, cookie, {
+      name, allowedOrigin: buildUniqueOrigin('sort-traffic'), ownerEmail: owner.email
+    });
+    for (const visitorId of visitors) {
+      await collectVisit(config, detailed, { url: `${detailed.allowed_origin}/`, visitorId });
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDashboard(page, config, owner);
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  const table = page.locator('#all-sites-traffic-preview-content table');
+  const siteNames = table.locator('tbody td:first-child');
+  const header = name => table.getByRole('columnheader', { name, exact: true });
+  const sortButton = name => header(name).getByRole('button');
+  const expectOrder = async (name, direction, names) => {
+    await expect(header(name)).toHaveAttribute('aria-sort', direction);
+    await expect(table.locator('th[aria-sort]')).toHaveCount(1);
+    await expect(table.locator('.report-site-sort-arrow').filter({ hasText: /[↑↓]/ })).toHaveText(direction === 'ascending' ? '↑' : '↓');
+    await expect(siteNames).toHaveText(names);
+  };
+
+  await expectOrder('Visits', 'descending', ['Alpha repeat', 'Zulu reach', 'Beta detail', site.name]);
+  await sortButton('Visits').click();
+  await expectOrder('Visits', 'ascending', ['Beta detail', site.name, 'Zulu reach', 'Alpha repeat']);
+  await sortButton('Unique').click();
+  await expectOrder('Unique', 'descending', ['Zulu reach', 'Alpha repeat', 'Beta detail', site.name]);
+  await sortButton('Unique').press('Enter');
+  await expectOrder('Unique', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
+
+  await page.getByRole('combobox', { name: 'Date range' }).selectOption('7');
+  await expect(page.locator(reportChartSelector).locator('circle')).toHaveCount(14);
+  await expectOrder('Unique', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
+
+  await sortButton('Site').click();
+  await expectOrder('Site', 'ascending', ['Alpha repeat', 'Beta detail', site.name, 'Zulu reach']);
+  await sortButton('Site').press('Space');
+  await expectOrder('Site', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await expectOrder('Site', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
+});
+
+test('global report date range updates the trend, totals, and site rows', async ({ page }) => {
+  const { owner, cookie, site } = await createDailyCountOwner();
+  await countRequest(site);
+  const detailedSite = await createTestSite(config, cookie, {
+    name: 'Detailed range traffic', allowedOrigin: buildUniqueOrigin('range-detailed'), ownerEmail: owner.email
+  });
+  await collectVisit(config, detailedSite, { url: `${detailedSite.allowed_origin}/`, visitorId: randomUUID() });
+  const customReport = await createPortfolioTrafficReport(config, cookie, { name: 'Daily counts report', site_ids: [site.id] });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDashboard(page, config, owner);
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  const range = page.getByRole('combobox', { name: 'Date range' });
+  const points = page.locator(reportChartSelector).getByRole('img').locator('circle');
+  const rows = page.locator('#all-sites-traffic-sites-table-body tr');
+  const visits = page.locator('#all-sites-visit-count');
+  const unique = page.locator('#all-sites-unique-visitor-count');
+
+  const waitForWindow = (days, reportId = 'all-sites-traffic') => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/reports/traffic/portfolio' && url.searchParams.get('days') === days &&
+      url.searchParams.get('report_id') === reportId && response.ok();
+  });
+
+  await expect(range).toHaveValue('30');
+  await expect(points).toHaveCount(60);
+  for (const days of [7, 1, 30, 7]) {
+    const responsePromise = waitForWindow(String(days));
+    await range.selectOption(String(days));
+    const response = await responsePromise;
+    const report = await response.json();
+    expect(report.days).toBe(days);
+    await expect(points).toHaveCount(days * 2);
+    await expect(visits).toHaveText(`${report.visit_count} visits`);
+    await expect(unique).toHaveText(`${report.unique_visitor_count} unique`);
+    await expect(rows).toHaveCount(2);
+    for (const siteReport of report.sites) {
+      const { site_name: name, visit_count: visits, unique_visitor_count: unique } = siteReport;
+      await expect(rows.filter({ hasText: name }).getByRole('cell')).toHaveText([name, String(visits), String(unique)]);
+    }
+  }
+
+  const customResponse = waitForWindow('7', customReport.id);
+  await page.getByRole('button', { name: /Daily counts report/ }).click();
+  await customResponse;
+  await expect(range).toHaveValue('7');
+  await expect(visits).toHaveText('1 visits');
+  await expect(unique).toHaveText('0 unique');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByRole('cell')).toHaveText([site.name, '1', '0']);
+
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await expect(page.locator('#traffic-interval-all')).toBeChecked();
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await expect(range).toHaveValue('7');
+  await expect(points).toHaveCount(14);
+});
+
+test('switching the global report range supersedes a pending preview', async ({ page }) => {
+  const { owner } = await createDailyCountOwner();
+  await openDashboard(page, config, owner);
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  const range = page.getByRole('combobox', { name: 'Date range' });
+  const points = page.locator(reportChartSelector).getByRole('img').locator('circle');
+  const status = page.locator('#all-sites-traffic-status');
+  await expect(points).toHaveCount(60);
+
+  let releaseResponse = () => {};
+  const responseGate = new Promise(resolve => { releaseResponse = () => resolve(undefined); });
+  const sevenDayRequest = /\/api\/reports\/traffic\/portfolio\?.*\bdays=7\b/;
+  await page.route(sevenDayRequest, async route => {
+    await responseGate;
+    await route.continue();
+  });
+  try {
+    const requestPromise = page.waitForRequest(sevenDayRequest);
+    await range.selectOption('7');
+    const request = await requestPromise;
+    await expect(status).toHaveText('Loading report…');
+    await expect(page.locator('#all-sites-visit-count')).toBeHidden();
+
+    const cancelled = page.waitForEvent('requestfailed', { predicate: candidate => candidate === request });
+    await range.selectOption('1');
+    await cancelled;
+    await expect(points).toHaveCount(2);
+    await expect(status).toBeHidden();
+  } finally {
+    releaseResponse();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
 
 for (const profile of ['aggregate', 'mixed']) {
   test(`${profile} report graphs recorded Visits and Unique with labeled axes`, async ({ page }) => {
