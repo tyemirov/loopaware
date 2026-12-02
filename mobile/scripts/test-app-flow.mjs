@@ -266,45 +266,46 @@ const recordedStatisticsReports = [
   ["zero traffic", { scope: "visible", site_count: 2, visit_count: 0, unique_visitor_count: 0, sites: recordedStatisticsSites.filter(site => site.visit_count === 0) }, 0],
   ["no sites", { scope: "visible", site_count: 0, visit_count: 0, unique_visitor_count: 0, sites: [] }, 0],
 ];
-for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`statistics sorts sites without reloading on ${platform}`, {
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`statistics cards sort sites and reverse the active field on ${platform}`, {
   initialSession: true, platform, fontScale: platform === "ios" ? 3.5 : 1, portfolioReport: recordedStatisticsReports[0][1],
 }, async app => {
   const names = () => app.buttonLabels().filter(label => label.startsWith("Open site ")).map(label => label.slice("Open site ".length));
   const reportRequests = () => app.requests.filter(path => path === "/api/reports/traffic/portfolio").length;
+  const sortLabels = ["Sort by Visitors", "Sort by Visits", "Sort by Sites"];
+  /** @param {string} label @param {string} direction @param {"↑" | "↓"} arrow @param {string[]} expectedNames */
+  const expectSort = (label, direction, arrow, expectedNames) => {
+    assert.deepEqual(sortLabels.filter(option => app.selected(option)), [label]);
+    assert(app.buttonValue(label)?.endsWith(`, ${direction}`));
+    assert.deepEqual(sortLabels.map(option => app.buttonText(option).match(/[↑↓]/)?.[0]),
+      sortLabels.map(option => option === label ? arrow : undefined));
+    assert.deepEqual(names(), expectedNames);
+  };
   await app.press("Statistics");
-  assert.equal(app.buttonValue("Sort"), "Visits, Highest first");
-  assert.deepEqual(names(), ["Detailed traffic", "Daily requests", "More traffic", "Empty daily", "Empty detailed"]);
+  assert.deepEqual(app.buttonLabels().filter(label => label.startsWith("Sort by ")), sortLabels);
+  expectSort("Sort by Visits", "Highest first", "↓", ["Detailed traffic", "Daily requests", "More traffic", "Empty daily", "Empty detailed"]);
+  assert.equal(app.buttonValue("Sort by Visitors"), "8, Recorded unique");
+  assert(!app.buttonLabels().includes("Sort"));
 
-  await app.press("Sort");
-  assert.equal(app.focused(), "header:Sort by");
-  assert.equal(app.selected("Visits"), true);
-  assert.equal(app.selected("Highest first"), true);
-  await app.press("Lowest first");
-  assert.equal(app.focused(), "button:Sort");
-  assert.deepEqual(names(), ["Empty daily", "Empty detailed", "More traffic", "Daily requests", "Detailed traffic"]);
+  await app.press("Sort by Visits");
+  expectSort("Sort by Visits", "Lowest first", "↑", ["Empty daily", "Empty detailed", "More traffic", "Daily requests", "Detailed traffic"]);
 
-  await app.press("Sort"); await app.press("Unique visitors");
-  assert.equal(app.buttonValue("Sort"), "Unique visitors, Highest first");
-  assert.deepEqual(names(), ["Detailed traffic", "More traffic", "Daily requests", "Empty daily", "Empty detailed"]);
-  await app.press("Sort"); await app.press("Lowest first");
-  assert.deepEqual(names(), ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  await app.press("Sort by Visitors");
+  expectSort("Sort by Visitors", "Highest first", "↓", ["Detailed traffic", "More traffic", "Daily requests", "Empty daily", "Empty detailed"]);
+  await app.press("Sort by Visitors");
+  expectSort("Sort by Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
   assert.equal(reportRequests(), 1);
 
   await app.press("7 days");
-  assert.equal(app.buttonValue("Sort"), "Unique visitors, Lowest first");
-  assert.deepEqual(names(), ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  expectSort("Sort by Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
   assert.equal(reportRequests(), 2);
 
-  await app.press("Sort"); await app.press("Site name");
-  assert.equal(app.buttonValue("Sort"), "Site name, A–Z");
-  assert.deepEqual(names(), ["Daily requests", "Detailed traffic", "Empty daily", "Empty detailed", "More traffic"]);
-  await app.press("Sort"); await app.press("Z–A");
-  assert.deepEqual(names(), ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
-  await app.press("Sort"); await app.back();
-  assert.equal(app.focused(), "button:Sort");
+  await app.press("Sort by Sites");
+  expectSort("Sort by Sites", "A–Z", "↑", ["Daily requests", "Detailed traffic", "Empty daily", "Empty detailed", "More traffic"]);
+  await app.press("Sort by Sites");
+  expectSort("Sort by Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+
   await app.press("Dashboard"); await app.press("Statistics");
-  assert.equal(app.buttonValue("Sort"), "Site name, Z–A");
-  assert.deepEqual(names(), ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+  expectSort("Sort by Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
 });
 
 for (const platform of /** @type {const} */ (["ios", "android"])) {
@@ -312,7 +313,7 @@ for (const platform of /** @type {const} */ (["ios", "android"])) {
     initialSession: true, platform, portfolioReport: report,
   }, async app => {
     await app.press("Statistics");
-    assert.match(app.text(), new RegExp(`Visitors ${visitors} Recorded unique Visits ${report.visit_count} Last 30 days Sites ${report.site_count}`));
+    assert.match(app.text(), new RegExp(`Visitors ${visitors} Recorded unique Visits ↓ ${report.visit_count} Last 30 days Sites ${report.site_count}`));
     assert.doesNotMatch(app.text(), /Unavailable|Not collected|Total unavailable|Unique visitors are not collected/);
     for (const row of report.sites) {
       const label = `Open site ${row.site_name}`;
@@ -350,7 +351,7 @@ await scenario("statistics stacks totals when a formatted count exceeds its card
   };
   await app.synchronizeStatistics();
   assert.equal(await app.layoutStatisticsTotals(313, 95), "column");
-  assert.match(app.text(), /Visits 100,000 Last 30 days/);
+  assert.match(app.text(), /Visits ↓ 100,000 Last 30 days/);
   assert.equal(app.statisticsSiteDirection("Open site Daily requests"), "row");
   assert.equal(await app.layoutStatisticsTotals(370, 95), "row");
 });
@@ -365,7 +366,7 @@ await scenario("statistics updates the collected visitor total with the site row
     sites: recordedStatisticsSites.map(site => site.site_id === "empty-detailed" ? { ...site, visit_count: 2, unique_visitor_count: 1 } : site),
   };
   await app.synchronizeStatistics();
-  assert.match(app.text(), /Visitors 9 Recorded unique Visits 45 Last 30 days/);
+  assert.match(app.text(), /Visitors 9 Recorded unique Visits ↓ 45 Last 30 days/);
   assert(app.buttonText("Open site Empty detailed").includes("2 visits · 1 unique"));
 });
 
@@ -402,13 +403,13 @@ for (const options of [{ emptySites: true }, { dashboardFailure: true }, { sites
 }, async app => {
   await app.press("Statistics");
   assert.match(app.text(), /All-sites traffic/);
-  assert.match(app.text(), options.emptySites ? /No accessible sites/ : /Visits 35/);
+  assert.match(app.text(), options.emptySites ? /No accessible sites/ : /Visits ↓ 35/);
 });
 
 await scenario("statistics automatically updates on foreground and re-entry", { initialSession: true }, async app => {
   assert(!app.requests.includes("/api/reports/traffic/portfolio"));
-  await app.press("Statistics"); assert.match(app.text(), /Visits 35/);
-  await app.system("light", true); assert.match(app.text(), /Visits 58/);
+  await app.press("Statistics"); assert.match(app.text(), /Visits ↓ 35/);
+  await app.system("light", true); assert.match(app.text(), /Visits ↓ 58/);
   await app.press("Dashboard"); await app.press("Statistics");
   assert.equal(app.requests.filter(path => path === "/api/reports/traffic/portfolio").length, 3);
 });
@@ -425,11 +426,11 @@ await scenario("statistics date range updates totals and rows and ignores an old
   };
   await app.press("7 days");
   assert.equal(app.selected("7 days"), true);
-  assert.match(app.text(), /Visitors 3 Recorded unique Visits 7 Last 7 days/);
+  assert.match(app.text(), /Visitors 3 Recorded unique Visits ↓ 7 Last 7 days/);
   assert.equal(app.buttonValue("Open site Detailed traffic"), "7 visits · 3 unique");
   await app.release();
-  assert.match(app.text(), /Visits 7 Last 7 days/);
-  assert.doesNotMatch(app.text(), /Visits 43/);
+  assert.match(app.text(), /Visits ↓ 7 Last 7 days/);
+  assert.doesNotMatch(app.text(), /Visits ↓ 43/);
 
   windowedStatistics.portfolioReport = {
     ...windowedStatistics.portfolioReport, visit_count: 2, unique_visitor_count: 1,
@@ -437,7 +438,7 @@ await scenario("statistics date range updates totals and rows and ignores an old
   };
   await app.press("1 day");
   assert.equal(app.selected("1 day"), true);
-  assert.match(app.text(), /Visitors 1 Recorded unique Visits 2 Last 1 day/);
+  assert.match(app.text(), /Visitors 1 Recorded unique Visits ↓ 2 Last 1 day/);
   assert.equal(app.buttonValue("Open site Detailed traffic"), "2 visits · 1 unique");
   await app.system("light", true);
   await app.press("Dashboard");
@@ -455,7 +456,7 @@ await scenario("statistics recovers from a request failure on foreground", recov
   await app.press("Statistics"); assert.match(app.text(), /All-sites report data unavailable/);
   recoverableStatistics.portfolioFailure = false;
   await app.system("light", true);
-  assert.match(app.text(), /Visits 58/); assert.doesNotMatch(app.text(), /Request failed|data unavailable/);
+  assert.match(app.text(), /Visits ↓ 58/); assert.doesNotMatch(app.text(), /Request failed|data unavailable/);
 });
 
 const reconnectedStatistics = { initialSession: true, portfolioFailure: true };
@@ -463,7 +464,7 @@ await scenario("statistics recovers after reconnection while the screen remains 
   await app.press("Statistics"); assert.match(app.text(), /Request failed with 500/);
   reconnectedStatistics.portfolioFailure = false;
   await app.synchronizeStatistics();
-  assert.match(app.text(), /Visits 58/); assert.doesNotMatch(app.text(), /Request failed|data unavailable/);
+  assert.match(app.text(), /Visits ↓ 58/); assert.doesNotMatch(app.text(), /Request failed|data unavailable/);
   const count = app.requests.filter(path => path === "/api/reports/traffic/portfolio").length;
   await app.press("Dashboard"); await app.synchronizeStatistics();
   assert.equal(app.requests.filter(path => path === "/api/reports/traffic/portfolio").length, count);
@@ -1065,16 +1066,16 @@ await scenario("site discovery failure stays authenticated", { initialSession: t
 await scenario("late dashboard data cannot replace another selected site", { initialSession: true, deferDashboard: true }, async app => {
   app.expectSignedIn(); await app.press("Other site");
   assert.match(app.text(), /Requests 23/);
-  await app.press("Statistics"); assert.match(app.text(), /Visits 35/);
-  await app.release(); assert.match(app.text(), /Visits 35/);
+  await app.press("Statistics"); assert.match(app.text(), /Visits ↓ 35/);
+  await app.release(); assert.match(app.text(), /Visits ↓ 35/);
   await app.press("Dashboard");
   assert.match(app.text(), /Requests 23/); assert.doesNotMatch(app.text(), /Requests 12/);
 });
 await scenario("late site discovery cannot replace another selected site", { initialSession: true, deferSites: true }, async app => {
   app.expectSignedIn(); await app.refresh(); await app.press("Other site");
   assert.match(app.text(), /Requests 23/);
-  await app.press("Statistics"); assert.match(app.text(), /Visits 35/);
-  await app.release(); assert.match(app.text(), /Visits 35/);
+  await app.press("Statistics"); assert.match(app.text(), /Visits ↓ 35/);
+  await app.release(); assert.match(app.text(), /Visits ↓ 35/);
   await app.press("Dashboard");
   assert.match(app.text(), /Requests 23/); assert.doesNotMatch(app.text(), /Requests 12/);
 });
@@ -1090,8 +1091,8 @@ await scenario("late portfolio data cannot replace a new session's reports", { i
   await app.press("Dashboard");
   await app.press("Account menu"); await app.press("Settings"); await app.press("Sign out");
   app.setAccount({ email:"zoe@example.com", name:"Zoe", role:"user" });
-  await app.signIn(); await app.press("Statistics"); assert.match(app.text(), /Visits 58/);
-  await app.release(); assert.match(app.text(), /Visits 58/); assert.doesNotMatch(app.text(), /Visits 35/);
+  await app.signIn(); await app.press("Statistics"); assert.match(app.text(), /Visits ↓ 58/);
+  await app.release(); assert.match(app.text(), /Visits ↓ 58/); assert.doesNotMatch(app.text(), /Visits ↓ 35/);
 });
 await scenario("late portfolio completion cannot enable sign-in during a newer Google prompt", { initialSession: true, deferPortfolio: true }, async app => {
   await app.press("Statistics"); await app.press("Dashboard");
@@ -1099,7 +1100,7 @@ await scenario("late portfolio completion cannot enable sign-in during a newer G
   await app.startPendingSignIn(); app.expectSignInPending();
   await app.release(); app.expectSignInPending();
   await app.completeSignIn(); app.expectSignedIn();
-  await app.press("Statistics"); assert.match(app.text(), /Visits 58/); assert.doesNotMatch(app.text(), /Visits 35/);
+  await app.press("Statistics"); assert.match(app.text(), /Visits ↓ 58/); assert.doesNotMatch(app.text(), /Visits ↓ 35/);
 });
 
 let currentFaviconURL = `/api/sites/${site.id}/favicon?v=1`;

@@ -38,6 +38,13 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [ ] [B184] {I069} Name the mobile Statistics sort actions for screen readers.
+  With VoiceOver hints disabled, the summary cards announce their metrics and totals without identifying the sort action.
+  Include the sort action in each card's accessible name and keep the totals and active direction available to screen readers.
+  Verify the accessible names and both sort directions for each card on the iOS and Android app flows.
+  The accessible-name assertion reproduced the defect. All 120 mobile app-flow checks and the mobile TypeScript check passed after the fix.
+  Changed files include `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, and this tracker.
+
 - [x] [B183] (P2) Keep the web traffic report preview in sync with saved sites.
   The preview could stay blank after a queued rename or show the previous site selection after a save failed.
   The latest successful save refreshes the preview for the selected date range. A failed save keeps the draft site selection and its error visible across date changes and dashboard navigation.
@@ -4033,6 +4040,14 @@ Pull request delivery remains separate.
   `web/terms/index.html`, and `web/app/index.html`.
 
 ## Improvements
+
+- [x] [I069] {F027} Unify the portfolio report sort controls.
+  Select Visitors, Visits, or Sites directly. Selecting the active field again reverses the order.
+  Use the web table headings and mobile summary cards. Show the active direction and retain it across date-range changes and report reentry.
+  Verify both directions and displayed row order in the browser and mobile app-flow tests.
+  The new expectations reproduced the old browser labels and missing mobile buttons. Twelve report browser tests, 120 mobile app-flow checks, and both type checks passed. The source and prepared mobile dependency audits reported zero vulnerabilities.
+  Final `make ci` passed, including all 501 browser and API integration cases.
+  Changed files include `web/app/index.html`, `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `tests/specs/dashboard-report-trend.spec.js`, `docs/dashboard.md`, and this tracker.
 
 - [x] [I068] Compact the mobile Statistics screen.
   Lead with All-sites traffic. Show Visitors, Visits, and Sites in one summary row when the cards and their counts fit at the current text size.

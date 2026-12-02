@@ -80,8 +80,8 @@ The preview starts at 30 days. Changing the range updates the totals, trend, and
 The range stays selected when you switch reports or return from the dashboard.
 Reports that include daily-count sites use UTC calendar days.
 
-The `Sites` table opens with the highest visit counts first. Select `Site`, `Visits`, or `Unique` to sort the rows.
-Numeric columns start with the highest count first. `Site` starts A–Z.
+The site table opens with the highest visit counts first. Select `Visitors`, `Visits`, or `Sites` to sort the rows.
+`Visitors` sorts by recorded unique visitors. `Visitors` and `Visits` start with the highest count first. `Sites` starts A–Z by site name.
 Select the active heading again to reverse the order. Its arrow shows the direction.
 The report keeps the sort when you change the date range, switch reports, or return from the dashboard.
 
@@ -107,9 +107,8 @@ The `All-sites traffic` section shows Visitors, Visits, and Sites in one summary
 Each site row shows the site name on the left and its visit and unique visitor counts on the right.
 When larger text needs more room, each site row stacks its name and counts to use the full width.
 
-When the report has multiple sites, select `Sort` above the site rows. Choose `Visits`, `Unique visitors`, or `Site name`.
-Reopen `Sort` to choose `Highest first` or `Lowest first` for counts, or `A–Z` or `Z–A` for site names.
-Checkmarks show the active choices. Statistics keeps the sort after date-range changes and when you return to the screen during the same sign-in session.
+Tap the `Visitors`, `Visits`, or `Sites` summary card to sort the site rows. Tap the active card again to reverse the order.
+The arrow shows the active sort direction. Statistics keeps the sort after date-range changes and when you return to the screen during the same sign-in session.
 
 Select a site row to open that site's overview. The traffic interval remains selected.
 Select the Bootstrap house icon left of the avatar to open the previous site and tab.
