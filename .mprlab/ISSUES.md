@@ -4034,6 +4034,14 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I069] {F027} Unify the portfolio report sort controls.
+  Select Visitors, Visits, or Sites directly. Selecting the active field again reverses the order.
+  Use the web table headings and mobile summary cards. Show the active direction and retain it across date-range changes and report reentry.
+  Verify both directions and displayed row order in the browser and mobile app-flow tests.
+  The new expectations reproduced the old browser labels and missing mobile buttons. Twelve report browser tests, 120 mobile app-flow checks, and both type checks passed. The source and prepared mobile dependency audits reported zero vulnerabilities.
+  Final `make ci` passed, including all 501 browser and API integration cases.
+  Changed files include `web/app/index.html`, `mobile/App.tsx`, `mobile/scripts/test-app-flow.mjs`, `tests/specs/dashboard-report-trend.spec.js`, `docs/dashboard.md`, and this tracker.
+
 - [x] [I068] Compact the mobile Statistics screen.
   Lead with All-sites traffic. Show Visitors, Visits, and Sites in one summary row when the cards and their counts fit at the current text size.
   Put each site name beside its right-aligned visit and unique visitor counts. Keep the heading and counts accessible at larger text sizes.
