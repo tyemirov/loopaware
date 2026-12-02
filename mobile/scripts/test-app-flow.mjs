@@ -271,7 +271,7 @@ for (const platform of /** @type {const} */ (["ios", "android"])) await scenario
 }, async app => {
   const names = () => app.buttonLabels().filter(label => label.startsWith("Open site ")).map(label => label.slice("Open site ".length));
   const reportRequests = () => app.requests.filter(path => path === "/api/reports/traffic/portfolio").length;
-  const sortLabels = ["Visitors", "Visits", "Sites"];
+  const sortLabels = ["Sort by Visitors", "Sort by Visits", "Sort by Sites"];
   /** @param {string} label @param {string} direction @param {"↑" | "↓"} arrow @param {string[]} expectedNames */
   const expectSort = (label, direction, arrow, expectedNames) => {
     assert.deepEqual(sortLabels.filter(option => app.selected(option)), [label]);
@@ -281,30 +281,31 @@ for (const platform of /** @type {const} */ (["ios", "android"])) await scenario
     assert.deepEqual(names(), expectedNames);
   };
   await app.press("Statistics");
-  expectSort("Visits", "Highest first", "↓", ["Detailed traffic", "Daily requests", "More traffic", "Empty daily", "Empty detailed"]);
-  assert.equal(app.buttonValue("Visitors"), "8, Recorded unique");
+  assert.deepEqual(app.buttonLabels().filter(label => label.startsWith("Sort by ")), sortLabels);
+  expectSort("Sort by Visits", "Highest first", "↓", ["Detailed traffic", "Daily requests", "More traffic", "Empty daily", "Empty detailed"]);
+  assert.equal(app.buttonValue("Sort by Visitors"), "8, Recorded unique");
   assert(!app.buttonLabels().includes("Sort"));
 
-  await app.press("Visits");
-  expectSort("Visits", "Lowest first", "↑", ["Empty daily", "Empty detailed", "More traffic", "Daily requests", "Detailed traffic"]);
+  await app.press("Sort by Visits");
+  expectSort("Sort by Visits", "Lowest first", "↑", ["Empty daily", "Empty detailed", "More traffic", "Daily requests", "Detailed traffic"]);
 
-  await app.press("Visitors");
-  expectSort("Visitors", "Highest first", "↓", ["Detailed traffic", "More traffic", "Daily requests", "Empty daily", "Empty detailed"]);
-  await app.press("Visitors");
-  expectSort("Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  await app.press("Sort by Visitors");
+  expectSort("Sort by Visitors", "Highest first", "↓", ["Detailed traffic", "More traffic", "Daily requests", "Empty daily", "Empty detailed"]);
+  await app.press("Sort by Visitors");
+  expectSort("Sort by Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
   assert.equal(reportRequests(), 1);
 
   await app.press("7 days");
-  expectSort("Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
+  expectSort("Sort by Visitors", "Lowest first", "↑", ["Daily requests", "Empty daily", "Empty detailed", "More traffic", "Detailed traffic"]);
   assert.equal(reportRequests(), 2);
 
-  await app.press("Sites");
-  expectSort("Sites", "A–Z", "↑", ["Daily requests", "Detailed traffic", "Empty daily", "Empty detailed", "More traffic"]);
-  await app.press("Sites");
-  expectSort("Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+  await app.press("Sort by Sites");
+  expectSort("Sort by Sites", "A–Z", "↑", ["Daily requests", "Detailed traffic", "Empty daily", "Empty detailed", "More traffic"]);
+  await app.press("Sort by Sites");
+  expectSort("Sort by Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
 
   await app.press("Dashboard"); await app.press("Statistics");
-  expectSort("Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
+  expectSort("Sort by Sites", "Z–A", "↓", ["More traffic", "Empty detailed", "Empty daily", "Detailed traffic", "Daily requests"]);
 });
 
 for (const platform of /** @type {const} */ (["ios", "android"])) {

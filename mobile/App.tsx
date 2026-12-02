@@ -1254,8 +1254,8 @@ function StatisticsTotals({ report, allowColumns, sort, onSortSelect }: {
     {totals.map(item => {
       const selected = item.sortKey === sort.key;
       const label = selected ? `${item.label} ${arrow}` : item.label;
-      return <Pressable key={item.sortKey} accessibilityRole="button" accessibilityLabel={item.label}
-        accessibilityState={{ selected }} accessibilityHint={selected ? "Reverse sort order" : "Sort sites"}
+      return <Pressable key={item.sortKey} accessibilityRole="button" accessibilityLabel={`Sort by ${item.label}`}
+        accessibilityState={{ selected }} accessibilityHint={selected ? "Reverse sort order" : undefined}
         accessibilityValue={{ text: [item.value, item.detail, selected && order].filter(Boolean).join(", ") }}
         style={({ pressed }) => [styles.reportTotal, columnStyle, pressed && styles.statTilePressed]}
         onPress={() => onSortSelect(item.sortKey)}>
