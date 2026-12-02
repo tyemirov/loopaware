@@ -260,22 +260,22 @@ test('global report site columns sort in both directions and keep the order acro
   await expectOrder('Visits', 'descending', ['Alpha repeat', 'Zulu reach', 'Beta detail', site.name]);
   await sortButton('Visits').click();
   await expectOrder('Visits', 'ascending', ['Beta detail', site.name, 'Zulu reach', 'Alpha repeat']);
-  await sortButton('Unique').click();
-  await expectOrder('Unique', 'descending', ['Zulu reach', 'Alpha repeat', 'Beta detail', site.name]);
-  await sortButton('Unique').press('Enter');
-  await expectOrder('Unique', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
+  await sortButton('Visitors').click();
+  await expectOrder('Visitors', 'descending', ['Zulu reach', 'Alpha repeat', 'Beta detail', site.name]);
+  await sortButton('Visitors').press('Enter');
+  await expectOrder('Visitors', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
 
   await page.getByRole('combobox', { name: 'Date range' }).selectOption('7');
   await expect(page.locator(reportChartSelector).locator('circle')).toHaveCount(14);
-  await expectOrder('Unique', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
+  await expectOrder('Visitors', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
 
-  await sortButton('Site').click();
-  await expectOrder('Site', 'ascending', ['Alpha repeat', 'Beta detail', site.name, 'Zulu reach']);
-  await sortButton('Site').press('Space');
-  await expectOrder('Site', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
+  await sortButton('Sites').click();
+  await expectOrder('Sites', 'ascending', ['Alpha repeat', 'Beta detail', site.name, 'Zulu reach']);
+  await sortButton('Sites').press('Space');
+  await expectOrder('Sites', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Statistics', exact: true }).click();
-  await expectOrder('Site', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
+  await expectOrder('Sites', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
 });
 
 test('global report date range updates the trend, totals, and site rows', async ({ page }) => {
