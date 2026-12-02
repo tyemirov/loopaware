@@ -60,12 +60,7 @@ const statisticsIntervals: Array<{ key: PortfolioTrafficDays; label: string; acc
   { key: 7, label: "7d", accessibilityLabel: "7 days" },
   { key: 1, label: "1d", accessibilityLabel: "1 day" },
 ];
-const statisticsSortCriteria = [
-  { key: "visit_count", label: "Visits", initialDirection: "descending" },
-  { key: "unique_visitor_count", label: "Unique visitors", initialDirection: "descending" },
-  { key: "site_name", label: "Site name", initialDirection: "ascending" },
-] as const;
-type StatisticsSort = { key: typeof statisticsSortCriteria[number]["key"]; direction: "ascending" | "descending" };
+type StatisticsSort = { key: "visit_count" | "unique_visitor_count" | "site_name"; direction: "ascending" | "descending" };
 type StatisticsPreferences = { days: PortfolioTrafficDays; sort: StatisticsSort };
 const defaultStatisticsPreferences: StatisticsPreferences = {
   days: defaultStatisticsDays,
@@ -137,13 +132,18 @@ function AppContent() {
   const [trafficInterval, setTrafficInterval] = useState<TrafficInterval>("30days");
   const [statisticsView, setStatisticsView] = useState<(StatisticsPreferences & { accountEmail: string }) | null>(null);
   const statisticsPreferences = statisticsView && statisticsView.accountEmail === account?.email ? statisticsView : defaultStatisticsPreferences;
-  const updateStatisticsPreferences = (changes: Partial<StatisticsPreferences>) => {
+  const updateStatisticsPreferences = (changes: (preferences: StatisticsPreferences) => Partial<StatisticsPreferences>) => {
     const accountEmail = account!.email;
-    setStatisticsView(current => ({
-      ...(current?.accountEmail === accountEmail ? current : defaultStatisticsPreferences),
-      ...changes,
-      accountEmail,
-    }));
+    setStatisticsView(current => {
+      const preferences = current?.accountEmail === accountEmail ? current : defaultStatisticsPreferences;
+      return { ...preferences, ...changes(preferences), accountEmail };
+    });
+  };
+  const selectStatisticsSort = (key: StatisticsSort["key"]) => {
+    updateStatisticsPreferences(({ sort }) => {
+      const ascending = sort.key === key ? sort.direction === "descending" : key === "site_name";
+      return { sort: { key, direction: ascending ? "ascending" : "descending" } };
+    });
   };
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -352,8 +352,8 @@ function AppContent() {
             onBack={() => setScreen("dashboard")} onSignOut={handleSignOut} />
         ) : screen === "statistics" ? (
           <StatisticsScreen key={account!.email} apiClient={apiClient} days={statisticsPreferences.days} sort={statisticsPreferences.sort}
-            onDaysChange={days => updateStatisticsPreferences({ days })}
-            onSortChange={sort => updateStatisticsPreferences({ sort })}
+            onDaysChange={days => updateStatisticsPreferences(() => ({ days }))}
+            onSortSelect={selectStatisticsSort}
             header={<Header account={account!} apiClient={apiClient} screen="statistics"
               onStatistics={() => setScreen("dashboard")} onSettings={() => {
                 setScreen("settings");
@@ -1107,7 +1107,7 @@ function StatisticsScreen(props: {
   sort: StatisticsSort;
   header: React.ReactNode;
   onDaysChange: (days: PortfolioTrafficDays) => void;
-  onSortChange: (sort: StatisticsSort) => void;
+  onSortSelect: (key: StatisticsSort["key"]) => void;
   onSelectSite: (site: Site) => void;
 }) {
   const { styles } = useAppStyles();
@@ -1201,9 +1201,8 @@ function StatisticsScreen(props: {
       {error ? <StatusBanner message={error} /> : null}
       {loading ? <InlineLoading /> : null}
       {selectedReport ? <>
-        <StatisticsTotals report={selectedReport} allowColumns={useColumns} />
+        <StatisticsTotals report={selectedReport} allowColumns={useColumns} sort={props.sort} onSortSelect={props.onSortSelect} />
         {sortedSites.length ? <View>
-          {sortedSites.length > 1 ? <StatisticsSortControl sort={props.sort} onChange={props.onSortChange} /> : null}
           {sortedSites.map(site => {
             const counts = `${formatCount(site.visit_count)} visits · ${formatCount(site.unique_visitor_count)} unique`;
             return <Pressable key={site.site_id} accessibilityRole="button" accessibilityLabel={`Open site ${site.site_name}`}
@@ -1223,71 +1222,23 @@ function StatisticsScreen(props: {
   </ScrollView>;
 }
 
-function StatisticsSortControl({ sort, onChange }: { sort: StatisticsSort; onChange: (selection: StatisticsSort) => void }) {
-  const { styles } = useAppStyles();
-  const trigger = useRef<View>(null);
-  const heading = useRef<Text>(null);
-  const menu = useModalMenu<"sort">(() => focusNative(trigger.current));
-  const close = () => menu.close("sort");
-  const selectedCriterion = statisticsSortCriteria.find(option => option.key === sort.key)!;
-  const directions = sort.key === "site_name"
-    ? [{ key: "ascending", label: "A–Z" }, { key: "descending", label: "Z–A" }] as const
-    : [{ key: "descending", label: "Highest first" }, { key: "ascending", label: "Lowest first" }] as const;
-  const selectedDirection = directions.find(option => option.key === sort.direction)!;
-
-  return <>
-    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Sort" accessibilityState={{ expanded: menu.visible }}
-      accessibilityValue={{ text: `${selectedCriterion.label}, ${selectedDirection.label}` }}
-      style={styles.reportSortTrigger} onPress={menu.open}>
-      <Text style={styles.labelText}>Sort</Text>
-    </Pressable>
-    <Modal visible={menu.visible} transparent animationType="none" onRequestClose={close}
-      onShow={() => focusNative(heading.current)} onDismiss={menu.onDismiss}>
-      <SafeAreaView style={[styles.menuOverlay, styles.reportSortOverlay]} accessibilityViewIsModal onAccessibilityEscape={close}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close sorting menu" style={styles.menuBackdrop} onPress={close} />
-        <View style={styles.reportSortMenu}>
-          <ScrollView style={styles.reportSortScroll} contentContainerStyle={styles.reportSortContent}>
-            <Text ref={heading} accessibilityRole="header" style={styles.labelText}>Sort by</Text>
-            <View accessibilityRole="radiogroup">
-              {statisticsSortCriteria.map(option => <StatisticsSortOption key={option.key} label={option.label}
-                selected={option.key === sort.key} onPress={() => {
-                  if (option.key !== sort.key) onChange({ key: option.key, direction: option.initialDirection });
-                  close();
-                }} />)}
-            </View>
-            <Text accessibilityRole="header" style={styles.labelText}>Order</Text>
-            <View accessibilityRole="radiogroup">
-              {directions.map(option => <StatisticsSortOption key={option.key} label={option.label}
-                selected={option.key === sort.direction} onPress={() => {
-                  onChange({ key: sort.key, direction: option.key });
-                  close();
-                }} />)}
-            </View>
-          </ScrollView>
-        </View>
-      </SafeAreaView>
-    </Modal>
-  </>;
-}
-
-function StatisticsSortOption({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const { styles } = useAppStyles();
-  return <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected, selected }}
-    style={styles.reportSortOption} onPress={onPress}>
-    <Text style={[styles.valueText, styles.reportSortOptionLabel]}>{label}</Text>
-    {selected ? <Text style={styles.secondaryButtonText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">✓</Text> : null}
-  </Pressable>;
-}
-
-function StatisticsTotals({ report, allowColumns }: { report: VisibleTrafficReport; allowColumns: boolean }) {
+function StatisticsTotals({ report, allowColumns, sort, onSortSelect }: {
+  report: VisibleTrafficReport;
+  allowColumns: boolean;
+  sort: StatisticsSort;
+  onSortSelect: (key: StatisticsSort["key"]) => void;
+}) {
   const { styles } = useAppStyles();
   const [summaryWidth, setSummaryWidth] = useState(0);
   const [measurement, setMeasurement] = useState<{ key: string; width: number } | null>(null);
-  const totals = [
-    { label: "Visitors", value: formatCount(report.unique_visitor_count), detail: "Recorded unique" },
-    { label: "Visits", value: formatCount(report.visit_count), detail: `Last ${report.days} ${report.days === 1 ? "day" : "days"}` },
-    { label: "Sites", value: formatCount(report.site_count) },
+  const totals: Array<StatItem & { sortKey: StatisticsSort["key"] }> = [
+    { sortKey: "unique_visitor_count", label: "Visitors", value: formatCount(report.unique_visitor_count), detail: "Recorded unique" },
+    { sortKey: "visit_count", label: "Visits", value: formatCount(report.visit_count), detail: `Last ${report.days} ${report.days === 1 ? "day" : "days"}` },
+    { sortKey: "site_name", label: "Sites", value: formatCount(report.site_count) },
   ];
+  const ascending = sort.direction === "ascending";
+  const order = sort.key === "site_name" ? (ascending ? "A–Z" : "Z–A") : (ascending ? "Lowest first" : "Highest first");
+  const arrow = ascending ? "↑" : "↓";
 
   const largestCount = Math.max(report.unique_visitor_count, report.visit_count, report.site_count);
   // Tabular digits let values with the same grouping reuse the native measurement.
@@ -1300,9 +1251,17 @@ function StatisticsTotals({ report, allowColumns }: { report: VisibleTrafficRepo
 
   return <View testID="statistics-totals" style={[styles.reportTotals, useColumns && styles.reportTotalsRow]}
     onLayout={event => setSummaryWidth(event.nativeEvent.layout.width)}>
-    {totals.map(item => <View key={item.label} style={[styles.reportTotal, columnStyle]}>
-      <StatContents item={item} valueStyle={styles.reportTotalValue} />
-    </View>)}
+    {totals.map(item => {
+      const selected = item.sortKey === sort.key;
+      const label = selected ? `${item.label} ${arrow}` : item.label;
+      return <Pressable key={item.sortKey} accessibilityRole="button" accessibilityLabel={item.label}
+        accessibilityState={{ selected }} accessibilityHint={selected ? "Reverse sort order" : "Sort sites"}
+        accessibilityValue={{ text: [item.value, item.detail, selected && order].filter(Boolean).join(", ") }}
+        style={({ pressed }) => [styles.reportTotal, columnStyle, pressed && styles.statTilePressed]}
+        onPress={() => onSortSelect(item.sortKey)}>
+        <StatContents item={{ ...item, label }} valueStyle={styles.reportTotalValue} />
+      </Pressable>;
+    })}
     {allowColumns && summaryWidth > 0 ? <View key={probeKey} style={styles.reportTotalProbe} pointerEvents="none"
       accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Text testID="statistics-total-probe" style={[styles.statValue, styles.reportTotalValue]} onTextLayout={event => {
@@ -1607,13 +1566,6 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   reportSiteNameColumn: { flex: 1 },
   reportSiteCounts: { fontVariant: ["tabular-nums"] },
   reportSiteCountsColumn: { flexShrink: 1, maxWidth: "58%", textAlign: "right" },
-  reportSortTrigger: { alignSelf: "flex-end", minWidth: 44, minHeight: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
-  reportSortOverlay: { alignItems: "center", justifyContent: "center" },
-  reportSortMenu: { width: "100%", maxWidth: 320, maxHeight: "100%", borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  reportSortScroll: { flexGrow: 0 },
-  reportSortContent: { padding: 16, gap: 4 },
-  reportSortOption: { minHeight: 44, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  reportSortOptionLabel: { flexShrink: 1 },
   avatar: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.roleSurface, borderWidth: 1, borderColor: colors.teal },
   avatarContent: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
   avatarImage: { position: "absolute", width: 42, height: 42, borderRadius: 21 },
