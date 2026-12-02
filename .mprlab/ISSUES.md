@@ -4042,6 +4042,13 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I070] {F026} Use segmented date-range buttons in the web report preview.
+  Show 1 day, 7 days, and 30 days as a single compact control. Check pointer and keyboard selection, the 30-day default, narrow layout, and preview updates through the browser.
+  The existing dropdown failed the new browser expectation. All 12 report browser tests and the browser type check passed with the segmented control, including custom report selection, navigation, sort retention, and cancellation of an obsolete preview request.
+  The first CI run found that a site traffic test matched both 7-day labels. Scoped the test to the site traffic control. All 10 surface parity checks and the browser type check passed.
+  Final `make ci` passed, including all 501 browser and API integration cases.
+  Changed files include `web/app/index.html`, `tests/specs/dashboard-report-trend.spec.js`, `tests/specs/dashboard-surface-parity.spec.js`, `docs/dashboard.md`, and this tracker.
+
 - [x] [I069] {F027} Unify the portfolio report sort controls.
   Select Visitors, Visits, or Sites directly. Selecting the active field again reverses the order.
   Use the web table headings and mobile summary cards. Show the active direction and retain it across date-range changes and report reentry.

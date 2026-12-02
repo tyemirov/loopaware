@@ -153,6 +153,9 @@
       .session-timeout-banner {
         z-index: 1300;
       }
+      #all-sites-traffic-days .btn {
+        --bs-btn-color: var(--bs-body-color);
+      }
       .report-site-sort-button {
         display: flex;
         align-items: center;
@@ -1276,13 +1279,16 @@
                       <span id="all-sites-unique-visitor-count" class="badge bg-secondary d-none"></span>
                       <span id="all-sites-site-count" class="badge bg-secondary d-none"></span>
                     </div>
-                    <div class="d-flex align-items-center gap-2">
-                      <label class="small" for="all-sites-traffic-days">Date range</label>
-                      <select id="all-sites-traffic-days" class="form-select form-select-sm w-auto" disabled>
-                        <option value="30" selected>Last 30 days</option>
-                        <option value="7">Last 7 days</option>
-                        <option value="1">Last 1 day</option>
-                      </select>
+                    <div class="d-flex align-items-center flex-wrap gap-2">
+                      <span class="small" id="all-sites-traffic-days-label">Date range</span>
+                      <fieldset id="all-sites-traffic-days" class="btn-group btn-group-sm" aria-labelledby="all-sites-traffic-days-label" disabled>
+                        <input class="btn-check" type="radio" name="all-sites-traffic-days" id="all-sites-traffic-days-1" value="1" autocomplete="off" />
+                        <label class="btn btn-outline-secondary" for="all-sites-traffic-days-1">1 day</label>
+                        <input class="btn-check" type="radio" name="all-sites-traffic-days" id="all-sites-traffic-days-7" value="7" autocomplete="off" />
+                        <label class="btn btn-outline-secondary" for="all-sites-traffic-days-7">7 days</label>
+                        <input class="btn-check" type="radio" name="all-sites-traffic-days" id="all-sites-traffic-days-30" value="30" autocomplete="off" checked />
+                        <label class="btn btn-outline-secondary" for="all-sites-traffic-days-30">30 days</label>
+                      </fieldset>
                     </div>
                   </div>
                   <div id="all-sites-traffic-status" class="d-none small mt-2" role="status"></div>
@@ -1851,7 +1857,7 @@
         var allSitesUniqueVisitorCountElement = document.getElementById('all-sites-unique-visitor-count');
         var allSitesSiteCountElement = document.getElementById('all-sites-site-count');
         var allSitesTrafficStatusElement = document.getElementById('all-sites-traffic-status');
-        var allSitesTrafficDaysSelect = document.getElementById('all-sites-traffic-days');
+        var allSitesTrafficDaysGroup = document.getElementById('all-sites-traffic-days');
         var allSitesTrafficPreviewContent = document.getElementById('all-sites-traffic-preview-content');
         var allSitesTrafficSortButtons = allSitesTrafficPreviewContent.querySelectorAll('[data-report-site-sort]');
         var allSitesTrafficTrendChart = document.getElementById('all-sites-traffic-trend-chart');
@@ -7004,7 +7010,7 @@
           setDashboardView(dashboardViewAllSitesTraffic);
           state.portfolioTrafficReport = null;
           state.portfolioTrafficReportSchedule = null;
-          allSitesTrafficDaysSelect.disabled = true;
+          allSitesTrafficDaysGroup.disabled = true;
           renderGlobalTrafficReportSurface();
           showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
           loadGlobalTrafficReports().then(function() {
@@ -8591,7 +8597,7 @@
           showAllSitesTrafficStatus(statusMessages.load_failed || '');
           return;
         }
-        allSitesTrafficDaysSelect.disabled = false;
+        allSitesTrafficDaysGroup.disabled = false;
         var reportId = selectedGlobalTrafficReport().id;
         var save = globalTrafficReportSaves.get(reportId);
         if (save?.previewStatus) {
@@ -8599,7 +8605,7 @@
           return;
         }
         showAllSitesTrafficStatus(allSitesTrafficLoadingMessage);
-        var days = Number(allSitesTrafficDaysSelect.value);
+        var days = Number(allSitesTrafficDaysGroup.querySelector('input:checked').value);
         var endpoint = globalTrafficReportScopedEndpoint(apiPortfolioTrafficReportEndpoint, reportId) + '&days=' + days;
         var request = new AbortController();
         allSitesTrafficPreviewRequest = request;
@@ -9652,7 +9658,7 @@
             }
           });
         });
-        allSitesTrafficDaysSelect.addEventListener('change', loadAllSitesTrafficStats);
+        allSitesTrafficDaysGroup.addEventListener('change', loadAllSitesTrafficStats);
         allSitesTrafficSortButtons.forEach(function(button) {
           button.addEventListener('click', function() {
             setAllSitesTrafficSort(button.dataset.reportSiteSort);

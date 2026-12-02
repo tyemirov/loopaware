@@ -193,8 +193,9 @@ for (const trafficProfile of ['detailed', 'aggregate']) {
     await page.locator('#dashboard-section-tab-traffic').click();
     const requests = [];
     page.on('request', request => { if (request.url().includes(`/api/sites/${site.id}/visits/`)) requests.push(new URL(request.url())); });
-    await expect(page.getByText('7 days', { exact: true })).toBeVisible();
-    await page.getByText('7 days', { exact: true }).click();
+    const siteSevenDays = page.getByRole('group', { name: 'Traffic interval', exact: true }).getByText('7 days', { exact: true });
+    await expect(siteSevenDays).toBeVisible();
+    await siteSevenDays.click();
     await expect(page.locator('#traffic-interval-7days')).toBeChecked();
     const suffixes = trafficProfile === 'detailed' ? ['stats', 'trend', 'engagement', 'attribution', 'devices', 'locations'] : ['stats', 'trend'];
     for (const suffix of suffixes) {

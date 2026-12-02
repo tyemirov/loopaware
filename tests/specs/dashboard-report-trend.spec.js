@@ -10,6 +10,11 @@ import { captureLocatorScreenshot, ensureScreenshotDirectory } from '../helpers/
 const config = resolveTestConfig();
 const reportChartSelector = '#all-sites-traffic-trend-chart';
 
+/** @param {import('@playwright/test').Page} page */
+function reportDateRange(page) {
+  return page.getByRole('group', { name: 'Date range', exact: true });
+}
+
 async function openInteractiveReport(page) {
   const { owner, cookie, site } = await createDailyCountOwner();
   const detailed = await createTestSite(config, cookie, {
@@ -151,7 +156,7 @@ async function openEditableReport(page) {
 
 test('report keeps failed included-site edits visible across date range changes and navigation', async ({ page }) => {
   const { site, report, siteNames, checkbox, definitionPath } = await openEditableReport(page);
-  const range = page.getByRole('combobox', { name: 'Date range' });
+  const range = reportDateRange(page);
   const status = page.locator('#all-sites-traffic-status');
   const saveError = 'Provide a report name and valid sites.';
   const previewDays = [];
@@ -167,15 +172,15 @@ test('report keeps failed included-site edits visible across date range changes 
 
   await checkbox.uncheck();
   await expect(status).toHaveText(saveError);
-  await range.selectOption('7');
+  await range.getByText('7 days', { exact: true }).click();
   await expect(status).toHaveText(saveError);
   await expect(status).toBeVisible();
   await expect(siteNames).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Statistics', exact: true }).click();
-  await expect(range).toBeEnabled();
-  await expect(range).toHaveValue('7');
+  await expect(range.getByRole('radio', { name: '7 days' })).toBeEnabled();
+  await expect(range.getByRole('radio', { name: '7 days' })).toBeChecked();
   await expect(status).toHaveText(saveError);
   await expect(checkbox).not.toBeChecked();
   await expect(siteNames).toHaveCount(0);
@@ -265,7 +270,7 @@ test('global report site columns sort in both directions and keep the order acro
   await sortButton('Visitors').press('Enter');
   await expectOrder('Visitors', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
 
-  await page.getByRole('combobox', { name: 'Date range' }).selectOption('7');
+  await reportDateRange(page).getByText('7 days', { exact: true }).click();
   await expect(page.locator(reportChartSelector).locator('circle')).toHaveCount(14);
   await expectOrder('Visitors', 'ascending', [site.name, 'Alpha repeat', 'Beta detail', 'Zulu reach']);
 
@@ -278,7 +283,7 @@ test('global report site columns sort in both directions and keep the order acro
   await expectOrder('Sites', 'descending', ['Zulu reach', site.name, 'Beta detail', 'Alpha repeat']);
 });
 
-test('global report date range updates the trend, totals, and site rows', async ({ page }) => {
+test('global report date range segments update the trend, totals, and site rows', async ({ page }) => {
   const { owner, cookie, site } = await createDailyCountOwner();
   await countRequest(site);
   const detailedSite = await createTestSite(config, cookie, {
@@ -290,7 +295,8 @@ test('global report date range updates the trend, totals, and site rows', async 
   await page.setViewportSize({ width: 390, height: 844 });
   await openDashboard(page, config, owner);
   await page.getByRole('button', { name: 'Statistics', exact: true }).click();
-  const range = page.getByRole('combobox', { name: 'Date range' });
+  const range = reportDateRange(page);
+  const selectedRange = range.getByRole('radio', { checked: true });
   const points = page.locator(reportChartSelector).getByRole('img').locator('circle');
   const rows = page.locator('#all-sites-traffic-sites-table-body tr');
   const visits = page.locator('#all-sites-visit-count');
@@ -302,11 +308,24 @@ test('global report date range updates the trend, totals, and site rows', async 
       url.searchParams.get('report_id') === reportId && response.ok();
   });
 
-  await expect(range).toHaveValue('30');
+  await expect(range.getByRole('radio')).toHaveCount(3);
+  for (const label of ['1 day', '7 days', '30 days']) {
+    await expect(range.getByText(label, { exact: true })).toBeVisible();
+  }
+  const rangeBox = await range.boundingBox();
+  expect(rangeBox.x).toBeGreaterThanOrEqual(0);
+  expect(rangeBox.x + rangeBox.width).toBeLessThanOrEqual(390);
+  await expect(selectedRange).toHaveAccessibleName('30 days');
   await expect(points).toHaveCount(60);
   for (const days of [7, 1, 30, 7]) {
+    const label = days === 1 ? '1 day' : `${days} days`;
     const responsePromise = waitForWindow(String(days));
-    await range.selectOption(String(days));
+    if (days === 7) {
+      await range.getByRole('radio', { name: '30 days' }).press('ArrowLeft');
+    } else {
+      await range.getByText(label, { exact: true }).click();
+    }
+    await expect(selectedRange).toHaveAccessibleName(label);
     const response = await responsePromise;
     const report = await response.json();
     expect(report.days).toBe(days);
@@ -323,7 +342,7 @@ test('global report date range updates the trend, totals, and site rows', async 
   const customResponse = waitForWindow('7', customReport.id);
   await page.getByRole('button', { name: /Daily counts report/ }).click();
   await customResponse;
-  await expect(range).toHaveValue('7');
+  await expect(selectedRange).toHaveAccessibleName('7 days');
   await expect(visits).toHaveText('1 visits');
   await expect(unique).toHaveText('0 unique');
   await expect(rows).toHaveCount(1);
@@ -332,7 +351,7 @@ test('global report date range updates the trend, totals, and site rows', async 
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await expect(page.locator('#traffic-interval-all')).toBeChecked();
   await page.getByRole('button', { name: 'Statistics', exact: true }).click();
-  await expect(range).toHaveValue('7');
+  await expect(selectedRange).toHaveAccessibleName('7 days');
   await expect(points).toHaveCount(14);
 });
 
@@ -340,7 +359,7 @@ test('switching the global report range supersedes a pending preview', async ({ 
   const { owner } = await createDailyCountOwner();
   await openDashboard(page, config, owner);
   await page.getByRole('button', { name: 'Statistics', exact: true }).click();
-  const range = page.getByRole('combobox', { name: 'Date range' });
+  const range = reportDateRange(page);
   const points = page.locator(reportChartSelector).getByRole('img').locator('circle');
   const status = page.locator('#all-sites-traffic-status');
   await expect(points).toHaveCount(60);
@@ -354,13 +373,13 @@ test('switching the global report range supersedes a pending preview', async ({ 
   });
   try {
     const requestPromise = page.waitForRequest(sevenDayRequest);
-    await range.selectOption('7');
+    await range.getByText('7 days', { exact: true }).click();
     const request = await requestPromise;
     await expect(status).toHaveText('Loading report…');
     await expect(page.locator('#all-sites-visit-count')).toBeHidden();
 
     const cancelled = page.waitForEvent('requestfailed', { predicate: candidate => candidate === request });
-    await range.selectOption('1');
+    await range.getByText('1 day', { exact: true }).click();
     await cancelled;
     await expect(points).toHaveCount(2);
     await expect(status).toBeHidden();
