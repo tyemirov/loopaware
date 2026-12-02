@@ -75,7 +75,7 @@ The automatic schedule write completes before the dashboard opens.
 The report library keeps custom reports and email schedules.
 The header icon provides navigation between the dashboard and reports.
 
-Use the `Date range` selector in `Report preview` to view the last 30 days, 7 days, or 1 day.
+Select `1 day`, `7 days`, or `30 days` under `Date range` in `Report preview`.
 The preview starts at 30 days. Changing the range updates the totals, trend, and site rows automatically.
 The range stays selected when you switch reports or return from the dashboard.
 Reports that include daily-count sites use UTC calendar days.
