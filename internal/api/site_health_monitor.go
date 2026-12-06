@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/model"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/storage"
@@ -22,10 +23,13 @@ const (
 	errorValueInvalidHealthMonitor       = "invalid_health_monitor"
 	errorValueHealthMonitorEmailDisabled = "health_monitor_email_disabled"
 	errorValueHealthMonitorCheckFailed   = "health_monitor_check_failed"
+	errorValueHealthMonitorCheckConflict = "health_monitor_check_conflict"
 
 	defaultSiteHealthScanInterval = time.Minute
 	siteHealthNoRecipientsError   = "site_health_alert: no recipients"
 )
+
+var errSiteHealthCheckConflict = errors.New("site health check already running or superseded")
 
 type siteHealthMonitorRequest struct {
 	Enabled          bool     `json:"enabled"`
@@ -159,6 +163,10 @@ func (handlers *SiteHealthHandlers) RunCheck(context *gin.Context) {
 		}
 	}
 	checkedMonitor, checkErr := handlers.manager.RunManualCheck(context.Request.Context(), site, monitor)
+	if errors.Is(checkErr, errSiteHealthCheckConflict) {
+		context.JSON(http.StatusConflict, gin.H{jsonKeyError: errorValueHealthMonitorCheckConflict})
+		return
+	}
 	if checkErr != nil {
 		handlers.logger.Warn("site_health_manual_check_failed", zap.Error(checkErr), zap.String("site_id", site.ID))
 		context.JSON(http.StatusBadGateway, gin.H{jsonKeyError: errorValueHealthMonitorCheckFailed})
@@ -226,39 +234,47 @@ func (handlers *SiteHealthHandlers) findMonitor(ctx context.Context, siteID stri
 }
 
 func (handlers *SiteHealthHandlers) upsertMonitor(ctx context.Context, monitor model.SiteHealthMonitor) (model.SiteHealthMonitor, error) {
-	var existing model.SiteHealthMonitor
-	findErr := handlers.database.WithContext(ctx).First(&existing, "site_id = ?", monitor.SiteID).Error
-	if errors.Is(findErr, gorm.ErrRecordNotFound) {
-		if createErr := handlers.database.WithContext(ctx).Create(&monitor).Error; createErr != nil {
-			return model.SiteHealthMonitor{}, createErr
-		}
-		return monitor, nil
+	// A settings write invalidates outstanding probes, including A -> B -> A
+	// target changes and disable/enable cycles. Use an atomic upsert so there
+	// is no stale read between deciding to reset state and writing settings.
+	if !monitor.Enabled {
+		monitor.NextCheckAt = time.Time{}
 	}
-	if findErr != nil {
-		return model.SiteHealthMonitor{}, findErr
+	updates := map[string]any{
+		"enabled":           monitor.Enabled,
+		"target_url":        monitor.TargetURL,
+		"interval_seconds":  monitor.IntervalSeconds,
+		"timeout_seconds":   monitor.TimeoutSeconds,
+		"failure_threshold": monitor.FailureThreshold,
+		"recipient_email":   monitor.RecipientEmail,
+		"recipient_mode":    monitor.RecipientMode,
+		"recipient_emails":  monitor.RecipientEmails,
+		"next_check_at":     monitor.NextCheckAt,
+		"revision":          gorm.Expr("revision + 1"),
+		"updated_at":        gorm.Expr("excluded.updated_at"),
+	}
+	// URL paths and queries are case-sensitive. SQLite compares the old row
+	// against the proposed (normalized) URL before assigning any columns.
+	var resetMonitor model.SiteHealthMonitor
+	resetSiteHealthMonitorState(&resetMonitor)
+	resetUpdates := siteHealthCheckStateUpdates(resetMonitor)
+	resetUpdates["last_alerted_status"] = resetMonitor.LastAlertedStatus
+	resetUpdates["last_alerted_at"] = resetMonitor.LastAlertedAt
+	for column, value := range resetUpdates {
+		updates[column] = gorm.Expr("CASE WHEN target_url <> excluded.target_url THEN ? ELSE "+column+" END", value)
 	}
 
-	targetChanged := !strings.EqualFold(strings.TrimSpace(existing.TargetURL), strings.TrimSpace(monitor.TargetURL))
-	existing.Enabled = monitor.Enabled
-	existing.TargetURL = monitor.TargetURL
-	existing.IntervalSeconds = monitor.IntervalSeconds
-	existing.TimeoutSeconds = monitor.TimeoutSeconds
-	existing.FailureThreshold = monitor.FailureThreshold
-	existing.RecipientEmail = monitor.RecipientEmail
-	existing.RecipientMode = monitor.RecipientMode
-	existing.RecipientEmails = monitor.RecipientEmails
-	if monitor.Enabled {
-		existing.NextCheckAt = monitor.NextCheckAt
-	} else {
-		existing.NextCheckAt = time.Time{}
-	}
-	if targetChanged {
-		resetSiteHealthMonitorState(&existing)
-	}
-	if saveErr := handlers.database.WithContext(ctx).Save(&existing).Error; saveErr != nil {
-		return model.SiteHealthMonitor{}, saveErr
-	}
-	return existing, nil
+	var saved model.SiteHealthMonitor
+	saveErr := handlers.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if err := transaction.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "site_id"}},
+			DoUpdates: clause.Assignments(updates),
+		}).Create(&monitor).Error; err != nil {
+			return err
+		}
+		return transaction.First(&saved, "site_id = ?", monitor.SiteID).Error
+	})
+	return saved, saveErr
 }
 
 func (handlers *SiteHealthHandlers) validateSiteHealthRecipients(ctx context.Context, site model.Site, monitor model.SiteHealthMonitor) error {
@@ -379,6 +395,22 @@ func resetSiteHealthMonitorState(monitor *model.SiteHealthMonitor) {
 	monitor.LastAlertedAt = time.Time{}
 }
 
+// siteHealthCheckStateUpdates deliberately excludes settings, scheduling and
+// delivery bookkeeping. Maps preserve zero values when a probe recovers.
+func siteHealthCheckStateUpdates(monitor model.SiteHealthMonitor) map[string]any {
+	return map[string]any{
+		"status":               monitor.Status,
+		"consecutive_failures": monitor.ConsecutiveFailures,
+		"last_checked_at":      monitor.LastCheckedAt,
+		"last_success_at":      monitor.LastSuccessAt,
+		"last_failure_at":      monitor.LastFailureAt,
+		"last_status_code":     monitor.LastStatusCode,
+		"last_error_code":      monitor.LastErrorCode,
+		"last_error_message":   monitor.LastErrorMessage,
+		"last_duration_ms":     monitor.LastDurationMs,
+	}
+}
+
 // SiteHealthManager runs due checks and records state transitions.
 type SiteHealthManager struct {
 	database     *gorm.DB
@@ -476,23 +508,35 @@ func (manager *SiteHealthManager) RunDueChecks(ctx context.Context) {
 	now := manager.now().UTC()
 	var monitors []model.SiteHealthMonitor
 	if queryErr := manager.database.WithContext(ctx).
+		Select("id", "site_id").
 		Where("enabled = ? AND next_check_at <= ?", true, now).
 		Order("next_check_at asc").
 		Find(&monitors).Error; queryErr != nil {
 		manager.logger.Warn("site_health_due_query_failed", zap.Error(queryErr))
 		return
 	}
-	for _, monitor := range monitors {
+	for _, candidate := range monitors {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
-		if _, inFlight := manager.inFlight.LoadOrStore(monitor.ID, struct{}{}); inFlight {
+		if _, inFlight := manager.inFlight.LoadOrStore(candidate.SiteID, struct{}{}); inFlight {
 			continue
 		}
 		func() {
-			defer manager.inFlight.Delete(monitor.ID)
+			defer manager.inFlight.Delete(candidate.SiteID)
+			// The scan's candidates can be minutes old. Recheck eligibility
+			// after acquiring the same per-site guard as manual checks.
+			var monitor model.SiteHealthMonitor
+			if loadErr := manager.database.WithContext(ctx).
+				Where("id = ? AND enabled = ? AND next_check_at <= ?", candidate.ID, true, now).
+				First(&monitor).Error; loadErr != nil {
+				if !errors.Is(loadErr, gorm.ErrRecordNotFound) {
+					manager.logger.Warn("site_health_load_monitor_failed", zap.Error(loadErr), zap.String("site_id", candidate.SiteID))
+				}
+				return
+			}
 			var site model.Site
 			if siteErr := manager.database.WithContext(ctx).First(&site, "id = ?", monitor.SiteID).Error; siteErr != nil {
 				if !errors.Is(siteErr, gorm.ErrRecordNotFound) {
@@ -500,7 +544,7 @@ func (manager *SiteHealthManager) RunDueChecks(ctx context.Context) {
 				}
 				return
 			}
-			if _, checkErr := manager.runCheck(ctx, site, monitor, true); checkErr != nil {
+			if _, checkErr := manager.runCheck(ctx, site, monitor, true); checkErr != nil && !errors.Is(checkErr, errSiteHealthCheckConflict) {
 				manager.logger.Warn("site_health_scheduled_check_failed", zap.Error(checkErr), zap.String("site_id", monitor.SiteID))
 			}
 		}()
@@ -509,10 +553,35 @@ func (manager *SiteHealthManager) RunDueChecks(ctx context.Context) {
 
 // RunManualCheck executes one immediate health check and persists its result.
 func (manager *SiteHealthManager) RunManualCheck(ctx context.Context, site model.Site, monitor model.SiteHealthMonitor) (model.SiteHealthMonitor, error) {
-	if manager == nil {
-		return model.SiteHealthMonitor{}, errors.New("site health manager is not configured")
+	if manager == nil || manager.database == nil || manager.prober == nil {
+		return model.SiteHealthMonitor{}, errors.New("site health manager dependencies are missing")
 	}
-	return manager.runCheck(ctx, site, monitor, monitor.Enabled)
+	if _, inFlight := manager.inFlight.LoadOrStore(site.ID, struct{}{}); inFlight {
+		return model.SiteHealthMonitor{}, errSiteHealthCheckConflict
+	}
+	defer manager.inFlight.Delete(site.ID)
+
+	// Load current settings under the guard, not the handler's snapshot.
+	// A first manual check may have an unsaved default. Insert it without
+	// overwriting a concurrently created configuration, then reload the row.
+	var current model.SiteHealthMonitor
+	loadErr := manager.database.WithContext(ctx).First(&current, "site_id = ?", site.ID).Error
+	if errors.Is(loadErr, gorm.ErrRecordNotFound) {
+		if !monitor.CreatedAt.IsZero() {
+			return model.SiteHealthMonitor{}, errSiteHealthCheckConflict
+		}
+		if createErr := manager.database.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "site_id"}},
+			DoNothing: true,
+		}).Create(&monitor).Error; createErr != nil {
+			return model.SiteHealthMonitor{}, createErr
+		}
+		loadErr = manager.database.WithContext(ctx).First(&current, "site_id = ?", site.ID).Error
+	}
+	if loadErr != nil {
+		return model.SiteHealthMonitor{}, loadErr
+	}
+	return manager.runCheck(ctx, site, current, current.Enabled)
 }
 
 func (manager *SiteHealthManager) runCheck(ctx context.Context, site model.Site, monitor model.SiteHealthMonitor, allowNotifications bool) (model.SiteHealthMonitor, error) {
@@ -524,6 +593,8 @@ func (manager *SiteHealthManager) runCheck(ctx context.Context, site model.Site,
 	if saveErr := manager.persistCheckResult(ctx, updatedMonitor, result, eventKind); saveErr != nil {
 		return model.SiteHealthMonitor{}, saveErr
 	}
+	// The conditional state update advanced the revision on commit.
+	updatedMonitor.Revision++
 	alertKind := pendingSiteHealthAlertKind(updatedMonitor)
 	if alertKind == "" || !allowNotifications {
 		return updatedMonitor, nil
@@ -607,8 +678,15 @@ func applySiteHealthProbeResult(monitor model.SiteHealthMonitor, result SiteHeal
 
 func (manager *SiteHealthManager) persistCheckResult(ctx context.Context, monitor model.SiteHealthMonitor, result SiteHealthProbeResult, eventKind string) error {
 	return manager.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if saveErr := transaction.Save(&monitor).Error; saveErr != nil {
-			return saveErr
+		updates := siteHealthCheckStateUpdates(monitor)
+		updates["next_check_at"] = monitor.NextCheckAt
+		updates["revision"] = gorm.Expr("revision + 1")
+		write := siteHealthMonitorRevision(transaction, monitor).Updates(updates)
+		if write.Error != nil {
+			return write.Error
+		}
+		if write.RowsAffected != 1 {
+			return errSiteHealthCheckConflict
 		}
 		if eventKind == "" {
 			return nil
@@ -631,6 +709,25 @@ func (manager *SiteHealthManager) persistCheckResult(ctx context.Context, monito
 	})
 }
 
+// siteHealthMonitorRevision scopes state changes to exactly the row observed.
+// The revision also protects against changes that restore previous field values.
+func siteHealthMonitorRevision(database *gorm.DB, monitor model.SiteHealthMonitor) *gorm.DB {
+	return database.Model(&model.SiteHealthMonitor{}).
+		Where("id = ? AND revision = ? AND target_url = ? AND enabled = ?", monitor.ID, monitor.Revision, monitor.TargetURL, monitor.Enabled)
+}
+
+func (manager *SiteHealthManager) verifyAlertCurrent(ctx context.Context, monitor model.SiteHealthMonitor) error {
+	var count int64
+	if err := siteHealthMonitorRevision(manager.database.WithContext(ctx), monitor).
+		Where("enabled = ?", true).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 1 {
+		return errSiteHealthCheckConflict
+	}
+	return nil
+}
+
 func (manager *SiteHealthManager) sendTransitionAlert(ctx context.Context, site model.Site, monitor model.SiteHealthMonitor, result SiteHealthProbeResult, eventKind string) (model.SiteHealthMonitor, error) {
 	if !manager.emailEnabled || manager.emailSender == nil {
 		return monitor, nil
@@ -640,6 +737,9 @@ func (manager *SiteHealthManager) sendTransitionAlert(ctx context.Context, site 
 	}
 	if eventKind == model.SiteHealthEventKindRecovered && monitor.LastAlertedStatus != model.SiteHealthStatusDown {
 		return monitor, nil
+	}
+	if err := manager.verifyAlertCurrent(ctx, monitor); err != nil {
+		return monitor, err
 	}
 	recipients, recipientsErr := siteNotificationRecipients(ctx, manager.database, site, siteRecipientConfig{
 		recipientEmail:   monitor.RecipientEmail,
@@ -653,6 +753,11 @@ func (manager *SiteHealthManager) sendTransitionAlert(ctx context.Context, site 
 	subject, message := buildSiteHealthAlertEmail(site, monitor, result, eventKind)
 	var sendErr error
 	for _, recipient := range recipients {
+		// Revalidate just before every external send. Delivery already in
+		// progress cannot be recalled; its acknowledgement is guarded below.
+		if err := manager.verifyAlertCurrent(ctx, monitor); err != nil {
+			return monitor, errors.Join(sendErr, err)
+		}
 		if err := manager.emailSender.SendEmail(ctx, recipient, subject, message); err != nil {
 			sendErr = errors.Join(sendErr, err)
 		}
@@ -664,15 +769,21 @@ func (manager *SiteHealthManager) sendTransitionAlert(ctx context.Context, site 
 	if eventKind == model.SiteHealthEventKindDown {
 		alertedStatus = model.SiteHealthStatusDown
 	}
+	updates := map[string]any{
+		"last_alerted_status": alertedStatus,
+		"last_alerted_at":     monitor.LastCheckedAt,
+		"revision":            gorm.Expr("revision + 1"),
+	}
+	write := siteHealthMonitorRevision(manager.database.WithContext(ctx), monitor).Updates(updates)
+	if write.Error != nil {
+		return monitor, write.Error
+	}
+	if write.RowsAffected != 1 {
+		return monitor, errSiteHealthCheckConflict
+	}
 	monitor.LastAlertedStatus = alertedStatus
 	monitor.LastAlertedAt = monitor.LastCheckedAt
-	updates := map[string]any{
-		"last_alerted_status": monitor.LastAlertedStatus,
-		"last_alerted_at":     monitor.LastAlertedAt,
-	}
-	if updateErr := manager.database.WithContext(ctx).Model(&model.SiteHealthMonitor{}).Where("id = ?", monitor.ID).Updates(updates).Error; updateErr != nil {
-		return monitor, updateErr
-	}
+	monitor.Revision++
 	return monitor, nil
 }
 
