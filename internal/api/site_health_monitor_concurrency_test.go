@@ -284,7 +284,7 @@ func TestSiteHealthConcurrentManagersRejectOlderResult(testingT *testing.T) {
 	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(true, testSiteHealthTargetURL))
 	original := loadConcurrencyMonitor(testingT, harness, site.ID)
 	// Separate managers intentionally have separate inFlight maps; only the
-	// database revision prevents a lost update or duplicate transition.
+	// database timestamp and lifecycle predicates prevent a lost update or duplicate transition.
 	otherManager := NewSiteHealthManager(harness.database, zap.NewNop(), siteHealthProbeFunc(func(_ context.Context, targetURL string, _ time.Duration) SiteHealthProbeResult {
 		return concurrencyFailure(targetURL, harness.referenceAt)
 	}), harness.emailSender, true)
@@ -399,15 +399,16 @@ func TestSiteHealthAlertSupersededDuringDelivery(testingT *testing.T) {
 	}
 }
 
-func TestSiteHealthAlertChecksCurrentRevisionBeforeDelivery(testingT *testing.T) {
+func TestSiteHealthAlertChecksCurrentMonitorBeforeDelivery(testingT *testing.T) {
 	harness := buildSiteHealthHarness(testingT, true, nil)
 	site := insertSiteHealthSite(testingT, harness.database)
 	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(true, testSiteHealthTargetURL))
 	original := loadConcurrencyMonitor(testingT, harness, site.ID)
 	result := concurrencyFailure(original.TargetURL, harness.referenceAt)
 	updated, eventKind := applySiteHealthProbeResult(original, result)
-	require.NoError(testingT, harness.manager.persistCheckResult(context.Background(), updated, result, eventKind))
-	committed := loadConcurrencyMonitor(testingT, harness, site.ID)
+	committed, persistErr := harness.manager.persistCheckResult(context.Background(), updated, result, eventKind)
+	require.NoError(testingT, persistErr)
+	require.Equal(testingT, loadConcurrencyMonitor(testingT, harness, site.ID), committed)
 	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(false, original.TargetURL))
 	_, err := harness.manager.sendTransitionAlert(context.Background(), site, committed, result, eventKind)
 	require.Error(testingT, err)
@@ -441,19 +442,62 @@ func TestSiteHealthTransitionRollsBackWhenEventInsertFails(testingT *testing.T) 
 	require.Empty(testingT, harness.emailSender.calls)
 }
 
-func TestSiteHealthRevisionMigrationPreservesLegacyMonitor(testingT *testing.T) {
+func TestSiteHealthExistingTimestampDistinguishesChangesWithinOneSecond(testingT *testing.T) {
 	harness := buildSiteHealthHarness(testingT, true, nil)
-	insertSiteHealthSite(testingT, harness.database)
+	site := insertSiteHealthSite(testingT, harness.database)
+	writtenAt := harness.referenceAt
+	harness.database.Config.NowFunc = func() time.Time { return writtenAt }
 	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(true, testSiteHealthTargetURL))
-	runSiteHealthManualCheck(testingT, harness)
-	original := loadConcurrencyMonitor(testingT, harness, testSiteHealthSiteID)
-	// Reconstruct a pre-fix schema with a populated row, then run the real migration.
-	require.NoError(testingT, harness.database.Exec("ALTER TABLE site_health_monitors DROP COLUMN revision").Error)
-	require.NoError(testingT, storage.AutoMigrate(harness.database))
-	migrated := loadConcurrencyMonitor(testingT, harness, testSiteHealthSiteID)
-	require.Zero(testingT, migrated.Revision)
-	original.Revision = 0
-	require.Equal(testingT, original, migrated)
+	original := loadConcurrencyMonitor(testingT, harness, site.ID)
+	require.True(testingT, writtenAt.Equal(original.UpdatedAt))
+
+	// A settings edit that restores the original configuration is still
+	// distinguishable at the full precision of the existing timestamp.
+	writtenAt = writtenAt.Add(time.Nanosecond)
 	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(false, original.TargetURL))
-	require.EqualValues(testingT, 1, loadConcurrencyMonitor(testingT, harness, testSiteHealthSiteID).Revision)
+	writtenAt = writtenAt.Add(time.Nanosecond)
+	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(true, original.TargetURL))
+	current := loadConcurrencyMonitor(testingT, harness, site.ID)
+	require.True(testingT, writtenAt.Equal(current.UpdatedAt))
+	require.Equal(testingT, original.UpdatedAt.Unix(), current.UpdatedAt.Unix())
+	require.True(testingT, current.UpdatedAt.After(original.UpdatedAt))
+
+	result := concurrencyFailure(original.TargetURL, harness.referenceAt)
+	stale, eventKind := applySiteHealthProbeResult(original, result)
+	writtenAt = writtenAt.Add(time.Nanosecond)
+	_, persistErr := harness.manager.persistCheckResult(context.Background(), stale, result, eventKind)
+	require.ErrorIs(testingT, persistErr, errSiteHealthCheckConflict)
+	require.Equal(testingT, current, loadConcurrencyMonitor(testingT, harness, site.ID))
+	require.Empty(testingT, concurrencyEvents(testingT, harness, site.ID))
+
+	// The check's own completion timestamp can be the same second (or even
+	// the same instant) as a previous check. UpdatedAt is the actual write time.
+	updated, eventKind := applySiteHealthProbeResult(current, result)
+	committed, persistErr := harness.manager.persistCheckResult(context.Background(), updated, result, eventKind)
+	require.NoError(testingT, persistErr)
+	require.True(testingT, writtenAt.Equal(committed.UpdatedAt))
+	require.Equal(testingT, model.SiteHealthStatusDown, committed.Status)
+	require.Len(testingT, concurrencyEvents(testingT, harness, site.ID), 1)
+}
+
+func TestSiteHealthTimestampCollisionDoesNotCommitAmbiguousWrite(testingT *testing.T) {
+	harness := buildSiteHealthHarness(testingT, true, nil)
+	site := insertSiteHealthSite(testingT, harness.database)
+	harness.database.Config.NowFunc = func() time.Time { return harness.referenceAt }
+	saveSiteHealthMonitor(testingT, harness, concurrencyMonitorRequest(true, testSiteHealthTargetURL))
+	original := loadConcurrencyMonitor(testingT, harness, site.ID)
+
+	settings, buildErr := buildSiteHealthMonitorFromRequest(site, testSiteHealthOwnerEmail,
+		concurrencyMonitorRequest(false, original.TargetURL), harness.referenceAt)
+	require.NoError(testingT, buildErr)
+	_, saveErr := harness.handlers.upsertMonitor(context.Background(), settings)
+	require.Error(testingT, saveErr)
+
+	result := concurrencyFailure(original.TargetURL, harness.referenceAt)
+	updated, eventKind := applySiteHealthProbeResult(original, result)
+	_, persistErr := harness.manager.persistCheckResult(context.Background(), updated, result, eventKind)
+	require.ErrorIs(testingT, persistErr, errSiteHealthCheckConflict)
+	require.Equal(testingT, original, loadConcurrencyMonitor(testingT, harness, site.ID))
+	require.Empty(testingT, concurrencyEvents(testingT, harness, site.ID))
+	require.Empty(testingT, harness.emailSender.calls)
 }

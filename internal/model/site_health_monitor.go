@@ -71,7 +71,6 @@ type SiteHealthMonitor struct {
 	LastDurationMs      int    `gorm:"not null;default:0"`
 	LastAlertedStatus   string `gorm:"size:16"`
 	LastAlertedAt       time.Time
-	Revision            int64     `gorm:"not null;default:0" json:"-"` // Optimistic concurrency token.
 	CreatedAt           time.Time `gorm:"autoCreateTime"`
 	UpdatedAt           time.Time `gorm:"autoUpdateTime"`
 }

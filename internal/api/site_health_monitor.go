@@ -250,7 +250,6 @@ func (handlers *SiteHealthHandlers) upsertMonitor(ctx context.Context, monitor m
 		"recipient_mode":    monitor.RecipientMode,
 		"recipient_emails":  monitor.RecipientEmails,
 		"next_check_at":     monitor.NextCheckAt,
-		"revision":          gorm.Expr("revision + 1"),
 		"updated_at":        gorm.Expr("excluded.updated_at"),
 	}
 	// URL paths and queries are case-sensitive. SQLite compares the old row
@@ -266,11 +265,21 @@ func (handlers *SiteHealthHandlers) upsertMonitor(ctx context.Context, monitor m
 
 	var saved model.SiteHealthMonitor
 	saveErr := handlers.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
-		if err := transaction.Clauses(clause.OnConflict{
+		monitor.UpdatedAt = transaction.NowFunc()
+		write := transaction.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "site_id"}},
 			DoUpdates: clause.Assignments(updates),
-		}).Create(&monitor).Error; err != nil {
-			return err
+			// Refuse a write if the clock has not produced a different
+			// timestamp. Do not manufacture an artificial timestamp.
+			Where: clause.Where{Exprs: []clause.Expression{
+				clause.Expr{SQL: "site_health_monitors.updated_at IS NULL OR site_health_monitors.updated_at <> excluded.updated_at"},
+			}},
+		}).Create(&monitor)
+		if write.Error != nil {
+			return write.Error
+		}
+		if write.RowsAffected != 1 {
+			return errors.New("site health monitor settings timestamp did not change")
 		}
 		return transaction.First(&saved, "site_id = ?", monitor.SiteID).Error
 	})
@@ -590,11 +599,10 @@ func (manager *SiteHealthManager) runCheck(ctx context.Context, site model.Site,
 	}
 	result := manager.prober.Probe(ctx, monitor.TargetURL, monitor.CheckTimeout())
 	updatedMonitor, eventKind := applySiteHealthProbeResult(monitor, result)
-	if saveErr := manager.persistCheckResult(ctx, updatedMonitor, result, eventKind); saveErr != nil {
+	updatedMonitor, saveErr := manager.persistCheckResult(ctx, updatedMonitor, result, eventKind)
+	if saveErr != nil {
 		return model.SiteHealthMonitor{}, saveErr
 	}
-	// The conditional state update advanced the revision on commit.
-	updatedMonitor.Revision++
 	alertKind := pendingSiteHealthAlertKind(updatedMonitor)
 	if alertKind == "" || !allowNotifications {
 		return updatedMonitor, nil
@@ -676,49 +684,67 @@ func applySiteHealthProbeResult(monitor model.SiteHealthMonitor, result SiteHeal
 	return monitor, ""
 }
 
-func (manager *SiteHealthManager) persistCheckResult(ctx context.Context, monitor model.SiteHealthMonitor, result SiteHealthProbeResult, eventKind string) error {
-	return manager.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+func (manager *SiteHealthManager) persistCheckResult(ctx context.Context, monitor model.SiteHealthMonitor, result SiteHealthProbeResult, eventKind string) (model.SiteHealthMonitor, error) {
+	var saved model.SiteHealthMonitor
+	saveErr := manager.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
 		updates := siteHealthCheckStateUpdates(monitor)
 		updates["next_check_at"] = monitor.NextCheckAt
-		updates["revision"] = gorm.Expr("revision + 1")
-		write := siteHealthMonitorRevision(transaction, monitor).Updates(updates)
-		if write.Error != nil {
-			return write.Error
+		if _, err := updateCurrentSiteHealthMonitor(transaction, monitor, updates); err != nil {
+			return err
 		}
-		if write.RowsAffected != 1 {
-			return errSiteHealthCheckConflict
+		if eventKind != "" {
+			event := model.SiteHealthEvent{
+				ID:               storage.NewID(),
+				SiteID:           monitor.SiteID,
+				MonitorID:        monitor.ID,
+				Kind:             eventKind,
+				Status:           monitor.Status,
+				TargetURL:        monitor.TargetURL,
+				HTTPStatus:       result.StatusCode,
+				ErrorCode:        monitor.LastErrorCode,
+				ErrorMessage:     monitor.LastErrorMessage,
+				DurationMs:       monitor.LastDurationMs,
+				ConsecutiveFails: monitor.ConsecutiveFailures,
+				CreatedAt:        monitor.LastCheckedAt,
+			}
+			if err := transaction.Create(&event).Error; err != nil {
+				return err
+			}
 		}
-		if eventKind == "" {
-			return nil
-		}
-		event := model.SiteHealthEvent{
-			ID:               storage.NewID(),
-			SiteID:           monitor.SiteID,
-			MonitorID:        monitor.ID,
-			Kind:             eventKind,
-			Status:           monitor.Status,
-			TargetURL:        monitor.TargetURL,
-			HTTPStatus:       result.StatusCode,
-			ErrorCode:        monitor.LastErrorCode,
-			ErrorMessage:     monitor.LastErrorMessage,
-			DurationMs:       monitor.LastDurationMs,
-			ConsecutiveFails: monitor.ConsecutiveFailures,
-			CreatedAt:        monitor.LastCheckedAt,
-		}
-		return transaction.Create(&event).Error
+		// Read the committed candidate inside the same transaction so alert
+		// delivery uses the actual persisted timestamp and configuration.
+		return transaction.First(&saved, "id = ?", monitor.ID).Error
 	})
+	return saved, saveErr
 }
 
-// siteHealthMonitorRevision scopes state changes to exactly the row observed.
-// The revision also protects against changes that restore previous field values.
-func siteHealthMonitorRevision(database *gorm.DB, monitor model.SiteHealthMonitor) *gorm.DB {
+// currentSiteHealthMonitor matches the monitor observed before the asynchronous
+// operation. A disable, retarget, settings edit or competing check invalidates
+// the result. Explicit manual checks on disabled monitors may still persist.
+func currentSiteHealthMonitor(database *gorm.DB, monitor model.SiteHealthMonitor) *gorm.DB {
 	return database.Model(&model.SiteHealthMonitor{}).
-		Where("id = ? AND revision = ? AND target_url = ? AND enabled = ?", monitor.ID, monitor.Revision, monitor.TargetURL, monitor.Enabled)
+		Where("id = ? AND updated_at = ? AND target_url = ? AND enabled = ?", monitor.ID, monitor.UpdatedAt, monitor.TargetURL, monitor.Enabled)
+}
+
+func updateCurrentSiteHealthMonitor(database *gorm.DB, monitor model.SiteHealthMonitor, updates map[string]any) (time.Time, error) {
+	updatedAt := database.NowFunc()
+	if !updatedAt.After(monitor.UpdatedAt) {
+		return time.Time{}, errSiteHealthCheckConflict
+	}
+	updates["updated_at"] = updatedAt
+	write := currentSiteHealthMonitor(database, monitor).Updates(updates)
+	if write.Error != nil {
+		return time.Time{}, write.Error
+	}
+	if write.RowsAffected != 1 {
+		return time.Time{}, errSiteHealthCheckConflict
+	}
+	return updatedAt, nil
 }
 
 func (manager *SiteHealthManager) verifyAlertCurrent(ctx context.Context, monitor model.SiteHealthMonitor) error {
 	var count int64
-	if err := siteHealthMonitorRevision(manager.database.WithContext(ctx), monitor).
+	if err := currentSiteHealthMonitor(manager.database.WithContext(ctx), monitor).
 		Where("enabled = ?", true).Count(&count).Error; err != nil {
 		return err
 	}
@@ -772,18 +798,14 @@ func (manager *SiteHealthManager) sendTransitionAlert(ctx context.Context, site 
 	updates := map[string]any{
 		"last_alerted_status": alertedStatus,
 		"last_alerted_at":     monitor.LastCheckedAt,
-		"revision":            gorm.Expr("revision + 1"),
 	}
-	write := siteHealthMonitorRevision(manager.database.WithContext(ctx), monitor).Updates(updates)
-	if write.Error != nil {
-		return monitor, write.Error
-	}
-	if write.RowsAffected != 1 {
-		return monitor, errSiteHealthCheckConflict
+	updatedAt, updateErr := updateCurrentSiteHealthMonitor(manager.database.WithContext(ctx), monitor, updates)
+	if updateErr != nil {
+		return monitor, updateErr
 	}
 	monitor.LastAlertedStatus = alertedStatus
 	monitor.LastAlertedAt = monitor.LastCheckedAt
-	monitor.Revision++
+	monitor.UpdatedAt = updatedAt
 	return monitor, nil
 }
 
