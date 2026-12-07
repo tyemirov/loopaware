@@ -1258,7 +1258,7 @@ func inferEdgeGeoLocation(signals visitLocationSignals) (LocationDistributionSta
 	if hasCoordinates && city != "" {
 		confidence = locationConfidenceEdgeExact
 	}
-	if country != "" && country == normalizeLocaleRegion(signals.Locale) {
+	if country != "" && country == model.VisitLocaleRegion(signals.Locale) {
 		confidence += 2
 	}
 	if country != "" && country == locationTimezoneCountry(strings.TrimSpace(signals.Timezone)) {
@@ -1288,7 +1288,7 @@ func inferTimezoneLocation(signals visitLocationSignals) (LocationDistributionSt
 	}
 	country := locationTimezoneCountry(normalizedTimezone)
 	confidence := locationConfidenceTimezone
-	if country != "" && country == normalizeLocaleRegion(signals.Locale) {
+	if country != "" && country == model.VisitLocaleRegion(signals.Locale) {
 		confidence = locationConfidenceTimezoneAgree
 	}
 	if anchor, ok := locationTimezoneAnchors[normalizedTimezone]; ok {
@@ -1320,7 +1320,7 @@ func inferTimezoneLocation(signals visitLocationSignals) (LocationDistributionSt
 }
 
 func inferLocaleLocation(localeValue string) (LocationDistributionStat, bool) {
-	region := normalizeLocaleRegion(localeValue)
+	region := model.VisitLocaleRegion(localeValue)
 	if region == "" {
 		return LocationDistributionStat{}, false
 	}
@@ -1466,24 +1466,6 @@ func locationTimezoneCountry(timezoneValue string) string {
 	default:
 		return ""
 	}
-}
-
-func normalizeLocaleRegion(localeValue string) string {
-	primaryTag := strings.TrimSpace(strings.Split(strings.TrimSpace(localeValue), ",")[0])
-	primaryTag = strings.TrimSpace(strings.Split(primaryTag, ";")[0])
-	if primaryTag == "" {
-		return ""
-	}
-	parts := strings.FieldsFunc(primaryTag, func(character rune) bool {
-		return character == '-' || character == '_'
-	})
-	for _, part := range parts[1:] {
-		normalizedPart := strings.ToUpper(strings.TrimSpace(part))
-		if len(normalizedPart) == 2 || len(normalizedPart) == 3 {
-			return normalizedPart
-		}
-	}
-	return ""
 }
 
 func hashLocationSignal(signal string) int {

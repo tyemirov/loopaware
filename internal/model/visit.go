@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/language"
 )
 
 const (
@@ -112,7 +113,7 @@ func NewSiteVisit(input SiteVisitInput) (SiteVisit, error) {
 	screenResolution := truncateString(strings.TrimSpace(input.ScreenResolution), visitScreenResolutionMaxLength)
 	viewport := truncateString(strings.TrimSpace(input.Viewport), visitViewportMaxLength)
 	timezone := truncateString(strings.TrimSpace(input.Timezone), visitTimezoneMaxLength)
-	locale := truncateString(strings.TrimSpace(input.Locale), visitLocaleMaxLength)
+	locale := normalizedVisitLocale(input.Locale)
 	geoSource := truncateString(strings.TrimSpace(input.GeoSource), visitGeoSourceMaxLength)
 	geoCountry := truncateString(strings.ToUpper(strings.TrimSpace(input.GeoCountry)), visitGeoCountryMaxLength)
 	geoRegion := truncateString(strings.TrimSpace(input.GeoRegion), visitGeoRegionMaxLength)
@@ -144,6 +145,48 @@ func NewSiteVisit(input SiteVisitInput) (SiteVisit, error) {
 		Status:              VisitStatusRecorded,
 		OccurredAt:          occurred,
 	}, nil
+}
+
+func normalizedVisitLocale(value string) string {
+	tag, ok := parseVisitLocale(value)
+	if !ok {
+		return ""
+	}
+	locale := tag.String()
+	if len(locale) <= visitLocaleMaxLength {
+		return locale
+	}
+
+	// Keep the language, script, and region when variants or extensions exceed the storage limit.
+	base, script, region := tag.Raw()
+	locale = base.String()
+	if script != (language.Script{}) {
+		locale += "-" + script.String()
+	}
+	if region != (language.Region{}) {
+		locale += "-" + region.String()
+	}
+	return locale
+}
+
+// VisitLocaleRegion returns the region explicitly present in a valid locale hint.
+func VisitLocaleRegion(value string) string {
+	tag, ok := parseVisitLocale(value)
+	if !ok {
+		return ""
+	}
+	_, _, region := tag.Raw()
+	if region == (language.Region{}) {
+		return ""
+	}
+	return region.String()
+}
+
+func parseVisitLocale(value string) (language.Tag, bool) {
+	primary, _, _ := strings.Cut(value, ",")
+	primary, _, _ = strings.Cut(primary, ";")
+	tag, err := language.Raw.Parse(strings.TrimSpace(primary))
+	return tag, err == nil
 }
 
 func normalizeVisitURL(raw string) (string, string, error) {

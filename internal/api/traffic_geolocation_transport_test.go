@@ -81,6 +81,87 @@ func TestTrafficIdentityTimezoneContextStaysOutOfLocations(testingT *testing.T) 
 	require.Equal(testingT, http.StatusBadRequest, response.StatusCode)
 }
 
+func TestTrafficIdentityMalformedLocaleHints(testingT *testing.T) {
+	harness := newSiteTestHarness(testingT)
+	site := insertSite(testingT, harness.database, "Locale hints", testVisitOrigin, testUserEmailAddress)
+	collector := api.NewPublicHandlers(harness.database, zap.NewNop(), nil, nil, nil, nil, false, testVisitOrigin, "traffic-locale-test", nil, api.VisitCollectionPolicy{})
+	router := gin.New()
+	router.Use(api.RequestRecovery(zap.NewNop()), func(context *gin.Context) {
+		context.Set(testSessionContextKey, &api.CurrentUser{Email: testUserEmailAddress, Role: api.RoleUser})
+	})
+	router.GET(testVisitPath, collector.CollectVisit)
+	router.GET("/api/sites/:id/visits/stats", harness.handlers.VisitStats)
+	router.GET("/api/sites/:id/visits/locations", harness.handlers.LocationDistribution)
+	router.GET("/api/sites/:id/visits/export", harness.handlers.ExportTraffic)
+	server := httptest.NewServer(router)
+	testingT.Cleanup(server.Close)
+
+	testingT.Run("stored hint", func(testingT *testing.T) {
+		visit := model.SiteVisit{
+			ID: storage.NewID(), SiteID: site.ID, URL: testVisitOriginPage, Path: "/page",
+			IP: "9.9.9.9", Locale: "-_-", VisitorID: storage.NewID(), OccurredAt: time.Now().UTC(),
+		}
+		require.NoError(testingT, harness.database.Create(&visit).Error)
+		reportURL := server.URL + "/api/sites/" + site.ID + "/visits/"
+
+		response, err := server.Client().Get(reportURL + "stats?interval=all")
+		require.NoError(testingT, err)
+		defer response.Body.Close()
+		require.Equal(testingT, http.StatusOK, response.StatusCode)
+		var stats api.VisitStatsResponse
+		require.NoError(testingT, json.NewDecoder(response.Body).Decode(&stats))
+		require.EqualValues(testingT, 1, stats.VisitCount)
+		require.Len(testingT, stats.TopPages, 1)
+		require.Len(testingT, stats.RecentVisits, 1)
+		require.Equal(testingT, "Unknown", stats.RecentVisits[0].Country)
+
+		response, err = server.Client().Get(reportURL + "locations?interval=all")
+		require.NoError(testingT, err)
+		defer response.Body.Close()
+		require.Equal(testingT, http.StatusOK, response.StatusCode)
+		var locations api.LocationDistributionResponse
+		require.NoError(testingT, json.NewDecoder(response.Body).Decode(&locations))
+		require.Len(testingT, locations.Locations, 1)
+		require.Equal(testingT, "unknown", locations.Locations[0].Source)
+
+		response, err = server.Client().Get(reportURL + "export?interval=all")
+		require.NoError(testingT, err)
+		defer response.Body.Close()
+		require.Equal(testingT, http.StatusOK, response.StatusCode)
+		rows, err := csv.NewReader(response.Body).ReadAll()
+		require.NoError(testingT, err)
+		require.Len(testingT, rows, 2)
+		require.Contains(testingT, rows[1], "Unknown location")
+	})
+
+	for _, scenario := range []struct{ name, locale, header, stored string }{
+		{name: "invalid query hint", locale: "-_-", header: "fr-CA"},
+		{name: "invalid header hint", header: "-_-;q=1,en-US;q=0.8"},
+		{name: "script and region", locale: "ZH_hans_cn", stored: "zh-Hans-CN"},
+		{name: "numeric region", header: "ES-419,es;q=0.8", stored: "es-419"},
+		{name: "long valid locale", locale: "en-US-u-ca-gregory-co-standard-nu-latn", stored: "en-US"},
+	} {
+		testingT.Run(scenario.name, func(testingT *testing.T) {
+			visitorID := storage.NewID()
+			query := url.Values{"site_id": {site.ID}, "url": {testVisitOriginPage}, "visitor_id": {visitorID}}
+			if scenario.locale != "" {
+				query.Set("locale", scenario.locale)
+			}
+			request, err := http.NewRequest(http.MethodGet, server.URL+testVisitPath+"?"+query.Encode(), nil)
+			require.NoError(testingT, err)
+			request.Header.Set("Origin", testVisitOrigin)
+			request.Header.Set("Accept-Language", scenario.header)
+			response, err := server.Client().Do(request)
+			require.NoError(testingT, err)
+			require.NoError(testingT, response.Body.Close())
+			require.Equal(testingT, http.StatusOK, response.StatusCode)
+			var stored model.SiteVisit
+			require.NoError(testingT, harness.database.Where(&model.SiteVisit{VisitorID: visitorID}).Take(&stored).Error)
+			require.Equal(testingT, scenario.stored, stored.Locale)
+		})
+	}
+}
+
 func TestTrafficIdentityIPGeolocationEnrichesHistoricalVisits(testingT *testing.T) {
 	harness := newSiteTestHarness(testingT)
 	require.NoError(testingT, harness.database.Migrator().DropColumn(&model.SiteVisit{}, "TimezoneContextOnly"))

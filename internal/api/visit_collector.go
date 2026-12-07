@@ -113,7 +113,7 @@ func (h *PublicHandlers) CollectVisit(context *gin.Context) {
 	userAgentValue := context.Request.UserAgent()
 	localeValue := strings.TrimSpace(context.Query(visitQueryLocale))
 	if localeValue == "" {
-		localeValue = primaryAcceptedLanguage(context.GetHeader("Accept-Language"))
+		localeValue = context.GetHeader("Accept-Language")
 	}
 	edgeGeo := readVisitEdgeGeo(context)
 	input := model.SiteVisitInput{
@@ -323,17 +323,4 @@ func isLikelyBotUserAgent(userAgentValue string) bool {
 		}
 	}
 	return false
-}
-
-func primaryAcceptedLanguage(rawHeader string) string {
-	parts := strings.Split(rawHeader, ",")
-	if len(parts) == 0 {
-		return ""
-	}
-	primary := strings.TrimSpace(parts[0])
-	if primary == "" {
-		return ""
-	}
-	languageTag := strings.TrimSpace(strings.Split(primary, ";")[0])
-	return languageTag
 }
