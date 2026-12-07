@@ -856,6 +856,7 @@ function TrafficSection(props: { dashboard: SiteDashboard; interval: TrafficInte
 const locationMapTouchSize = 44;
 // Edge coordinates start at 88; country anchors have confidence from 80 through 84.
 const minimumEdgeCoordinateConfidence = 88;
+const ipGeolocationSource = "ip_geo";
 
 function mappedLocation(location: LocationPoint): boolean {
   return (location.source === "timezone" || (location.source === "edge_geo" && location.confidence >= minimumEdgeCoordinateConfidence))
@@ -864,6 +865,7 @@ function mappedLocation(location: LocationPoint): boolean {
 }
 
 function unmappedLocationNote(location: LocationPoint): string {
+  if (location.source === ipGeolocationSource) return "IP estimate · DB-IP";
   if (location.source === "locale") return "Browser language region";
   if (location.source === "unknown") return location.signal === "timezone_unknown" ? "Unrecognized time zone" : "No location signal";
   if (location.source === "edge_geo") return location.city || location.region ? "Coordinates unavailable" : "Country only";
@@ -879,6 +881,7 @@ function locationCountSummary(location: LocationPoint): string {
 }
 
 function locationDetail(location: LocationPoint): string {
+  if (location.source === ipGeolocationSource) return location.region ? "Region inferred from public IP" : "Country inferred from public IP";
   if (location.label === "UTC" || location.signal === "timezone_unknown") return "Time zone has no map location";
   if (location.source === "unknown") return "No geographic information was available for these visits";
   if (location.source === "network") return "The network signal has no geographic coordinates";
