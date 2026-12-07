@@ -25,6 +25,7 @@ func CanonicalArea(country, region string) (CanonicalGeography, bool) {
 	if err != nil || !countryRegion.IsCountry() {
 		return CanonicalGeography{}, false
 	}
+	countryRegion = countryRegion.Canonicalize()
 	countryCode := countryRegion.String()
 	countryName := display.English.Regions().Name(countryRegion)
 	if len(countryCode) != 2 || countryName == "" {
@@ -60,6 +61,14 @@ type subdivisionIndex struct {
 	names map[subdivisionName]subdivision
 }
 
+var dbIPSubdivisionAliases = [...]struct {
+	firstLevelCode string
+	name           string
+}{
+	{firstLevelCode: "DE-BE", name: "State of Berlin"},
+	{firstLevelCode: "US-DC", name: "District of Columbia"},
+}
+
 var (
 	foldGeographyName = cases.Fold()
 	subdivisions      = indexSubdivisions()
@@ -78,15 +87,22 @@ func indexSubdivisions() subdivisionIndex {
 	for _, record := range subdivisionRecords {
 		area := index.codes[record.firstLevelCode]
 		index.codes[record.code] = area
-		key := subdivisionName{countryCode: record.code[:2], name: normalizeSubdivisionName(record.name)}
-		if existing, found := index.names[key]; found && existing != area {
-			// A shared label is usable only when all matches lead to the same subdivision.
-			index.names[key] = subdivision{}
-			continue
-		}
-		index.names[key] = area
+		index.addName(record.code[:2], record.name, area)
+	}
+	for _, alias := range dbIPSubdivisionAliases {
+		index.addName(alias.firstLevelCode[:2], alias.name, index.codes[alias.firstLevelCode])
 	}
 	return index
+}
+
+func (index subdivisionIndex) addName(countryCode, name string, area subdivision) {
+	key := subdivisionName{countryCode: countryCode, name: normalizeSubdivisionName(name)}
+	if existing, found := index.names[key]; found && existing != area {
+		// A shared label is usable only when all matches lead to the same subdivision.
+		index.names[key] = subdivision{}
+		return
+	}
+	index.names[key] = area
 }
 
 func (index subdivisionIndex) find(countryCode, region string) subdivision {

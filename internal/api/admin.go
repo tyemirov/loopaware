@@ -386,7 +386,7 @@ type LocationDistributionResponse struct {
 	Limit             int                    `json:"limit"`
 	Locations         []LocationPoint        `json:"locations"`
 	CountryTotals     []LocationCountryTotal `json:"country_totals"`
-	EdgePoints        []LocationPoint        `json:"edge_points"`
+	EdgePoints        []LocationEdgePoint    `json:"edge_points"`
 	UsesIPGeolocation bool                   `json:"uses_ip_geolocation"`
 }
 
@@ -403,6 +403,12 @@ type LocationPoint struct {
 	VisitCount         int64                 `json:"visit_count"`
 	UniqueVisitorCount int64                 `json:"unique_visitor_count"`
 	SourceCounts       []LocationSourceCount `json:"source_counts"`
+}
+
+// LocationEdgePoint associates trusted coordinates with the areas that count their views.
+type LocationEdgePoint struct {
+	LocationPoint
+	Areas []LocationArea `json:"areas"`
 }
 
 type TopPageEntry struct {
@@ -1650,7 +1656,7 @@ func (handlers *SiteHandlers) LocationDistribution(context *gin.Context) {
 		Limit:             limit,
 		Locations:         toLocationPoints(locations.Locations),
 		CountryTotals:     locations.CountryTotals,
-		EdgePoints:        toLocationPoints(locations.EdgePoints),
+		EdgePoints:        toLocationEdgePoints(locations.EdgePoints),
 		UsesIPGeolocation: locations.UsesIPGeolocation,
 	})
 }
@@ -2746,6 +2752,14 @@ func toLocationPoints(stats []LocationDistributionStat) []LocationPoint {
 	points := make([]LocationPoint, 0, len(stats))
 	for _, stat := range stats {
 		points = append(points, LocationPoint(stat))
+	}
+	return points
+}
+
+func toLocationEdgePoints(stats []LocationEdgePointStat) []LocationEdgePoint {
+	points := make([]LocationEdgePoint, 0, len(stats))
+	for _, stat := range stats {
+		points = append(points, LocationEdgePoint{LocationPoint: LocationPoint(stat.LocationDistributionStat), Areas: stat.Areas})
 	}
 	return points
 }

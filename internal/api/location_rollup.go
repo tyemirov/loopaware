@@ -1,14 +1,17 @@
 package api
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/ipgeo"
 )
 
 const (
-	locationSourceMixedGeo = "mixed_geo"
-	maxLocationEdgePoints  = 10
+	locationSourceMixedGeo           = "mixed_geo"
+	locationSignalEdgeCountryUnknown = "edge_country_unresolved"
+	maxLocationEdgePoints            = 10
 )
 
 // LocationSourceCount counts the page views supported by one source within a row.
@@ -25,23 +28,34 @@ type LocationCountryTotal struct {
 	UniqueVisitorCount int64  `json:"unique_visitor_count"`
 }
 
+// LocationArea identifies a counted country and optional first-level subdivision.
+type LocationArea struct {
+	Country string `json:"country"`
+	Region  string `json:"region"`
+}
+
+// LocationEdgePointStat counts trusted observations at one coordinate pair.
+type LocationEdgePointStat struct {
+	LocationDistributionStat
+	Areas []LocationArea
+}
+
 // LocationReport separates regional and context rows from the two map layers.
 type LocationReport struct {
 	Locations         []LocationDistributionStat
 	CountryTotals     []LocationCountryTotal
-	EdgePoints        []LocationDistributionStat
+	EdgePoints        []LocationEdgePointStat
 	UsesIPGeolocation bool
 }
 
 type edgePointKey struct {
-	country, region, city string
-	latitude, longitude   float64
+	latitude, longitude float64
 }
 
 type locationRollup struct {
 	locations         map[string]*locationTally
 	countries         map[string]*countryTally
-	points            map[edgePointKey]*locationTally
+	points            map[edgePointKey]*edgePointTally
 	usesIPGeolocation bool
 }
 
@@ -72,53 +86,74 @@ type locationTally struct {
 	confidenceTotal int64
 }
 
-func addLocationTally[Key comparable](rows map[Key]*locationTally, key Key, stat LocationDistributionStat, source string, visitor string, views int64) {
-	tally := rows[key]
-	if tally == nil {
-		tally = &locationTally{stat: stat, sourceViews: make(map[string]int64)}
-		rows[key] = tally
-	}
-	if stat.Signal < tally.stat.Signal {
-		tally.stat.Signal = stat.Signal
+type edgePointTally struct {
+	locationTally
+	areas map[LocationArea]struct{}
+}
+
+func (tally *locationTally) addObservation(source string, confidence int, visitor string, views int64) {
+	if tally.sourceViews == nil {
+		tally.sourceViews = make(map[string]int64)
 	}
 	tally.add(visitor, views)
 	tally.sourceViews[source] += views
-	tally.confidenceTotal += int64(stat.Confidence) * views
+	tally.confidenceTotal += int64(confidence) * views
+}
+
+func (rollup *locationRollup) addRow(key string, stat LocationDistributionStat, source string, visitor string, views int64) {
+	tally := rollup.locations[key]
+	if tally == nil {
+		tally = &locationTally{stat: stat}
+		rollup.locations[key] = tally
+	}
+	tally.addObservation(source, stat.Confidence, visitor, views)
 }
 
 func (rollup *locationRollup) addVisit(signals visitLocationSignals, ipDatabase *ipgeo.Database, visitor string, views int64) error {
 	edge, hasEdge := inferEdgeGeoLocation(signals)
-	edgeArea, hasEdgeCountry := ipgeo.CanonicalArea(edge.Country, edge.Region)
-	if hasEdge && edgeLocationHasCoordinates(signals.GeoLatitude, signals.GeoLongitude) {
-		rollup.addPoint(edge, edgeArea, visitor, views)
+	edgeArea, _ := ipgeo.CanonicalArea(edge.Country, edge.Region)
+	countedArea, source, err := resolveLocationArea(edgeArea, ipDatabase, signals.IP)
+	if err != nil {
+		return err
 	}
-	if edgeArea.RegionCode != "" {
-		rollup.addArea(edgeArea, locationSourceEdgeGeo, visitor, views)
+	hasPoint := hasEdge && edgeLocationHasCoordinates(signals.GeoLatitude, signals.GeoLongitude)
+	if hasPoint {
+		rollup.addPoint(edge, edgeArea, countedArea, visitor, views)
+	}
+	if countedArea.CountryCode != "" {
+		rollup.usesIPGeolocation = rollup.usesIPGeolocation || source == locationSourceIPGeo
+		rollup.addArea(countedArea, source, visitor, views)
 		return nil
 	}
-	if ipDatabase != nil {
-		ipLocation, found, err := ipDatabase.Lookup(signals.IP)
-		if err != nil {
-			return err
+	if hasPoint {
+		row := LocationDistributionStat{
+			Label: "Country unresolved", Source: locationSourceUnknown, Signal: locationSignalEdgeCountryUnknown,
 		}
-		if found {
-			ipArea, verified := ipgeo.CanonicalArea(ipLocation.CountryCode, ipLocation.Region)
-			refinesEdgeCountry := ipArea.CountryCode == edgeArea.CountryCode && ipArea.RegionCode != ""
-			if verified && (!hasEdgeCountry || refinesEdgeCountry) {
-				rollup.usesIPGeolocation = true
-				rollup.addArea(ipArea, locationSourceIPGeo, visitor, views)
-				return nil
-			}
-		}
-	}
-	if hasEdgeCountry {
-		rollup.addArea(edgeArea, locationSourceEdgeGeo, visitor, views)
+		rollup.addRow(locationBucketKey(row), row, locationSourceEdgeGeo, visitor, views)
 		return nil
 	}
 	context := inferVisitLocationContext(signals)
 	context.Latitude, context.Longitude = 0, 0
-	addLocationTally(rollup.locations, locationBucketKey(context), context, context.Source, visitor, views)
+	rollup.addRow(locationBucketKey(context), context, context.Source, visitor, views)
 	return nil
+}
+
+func resolveLocationArea(edgeArea ipgeo.CanonicalGeography, database *ipgeo.Database, address string) (ipgeo.CanonicalGeography, string, error) {
+	if edgeArea.RegionCode != "" || database == nil {
+		return edgeArea, locationSourceEdgeGeo, nil
+	}
+	ipLocation, found, err := database.Lookup(address)
+	if err != nil {
+		return ipgeo.CanonicalGeography{}, "", err
+	}
+	if found {
+		ipArea, verified := ipgeo.CanonicalArea(ipLocation.CountryCode, ipLocation.Region)
+		refinesEdgeCountry := ipArea.CountryCode == edgeArea.CountryCode && ipArea.RegionCode != ""
+		if verified && (edgeArea.CountryCode == "" || refinesEdgeCountry) {
+			return ipArea, locationSourceIPGeo, nil
+		}
+	}
+	return edgeArea, locationSourceEdgeGeo, nil
 }
 
 func areaLabel(area ipgeo.CanonicalGeography) string {
@@ -142,67 +177,116 @@ func (rollup *locationRollup) addArea(area ipgeo.CanonicalGeography, source stri
 		location.Signal = ipgeo.AttributionURL
 	}
 	key := "area\x00" + area.CountryCode + "\x00" + area.RegionCode
-	addLocationTally(rollup.locations, key, location, source, visitor, views)
+	rollup.addRow(key, location, source, visitor, views)
 }
 
-func (rollup *locationRollup) addPoint(point LocationDistributionStat, area ipgeo.CanonicalGeography, visitor string, views int64) {
-	point.Country, point.Region = area.CountryCode, area.Region
+func (rollup *locationRollup) addPoint(point LocationDistributionStat, edgeArea, countedArea ipgeo.CanonicalGeography, visitor string, views int64) {
+	point.Country, point.Region = edgeArea.CountryCode, edgeArea.Region
 	point.Confidence = locationConfidenceEdgeCoordinate
 	if point.City != "" {
-		point.Label = edgeLocationLabel(area.CountryName, area.Region, point.City, locationAnchor{}, false)
+		point.Label = edgeLocationLabel(edgeArea.CountryName, edgeArea.Region, point.City, locationAnchor{}, false)
 		point.Confidence = locationConfidenceEdgeExact
-	} else if area.CountryCode != "" {
-		point.Label = areaLabel(area)
+	} else if edgeArea.CountryCode != "" {
+		point.Label = areaLabel(edgeArea)
 	} else {
 		point.Label = "Edge coordinates"
 	}
-	key := edgePointKey{country: area.CountryCode, region: area.RegionCode, city: point.City, latitude: point.Latitude, longitude: point.Longitude}
-	addLocationTally(rollup.points, key, point, locationSourceEdgeGeo, visitor, views)
+	key := edgePointKey{latitude: point.Latitude, longitude: point.Longitude}
+	tally := rollup.points[key]
+	if tally == nil {
+		tally = &edgePointTally{locationTally: locationTally{stat: point}}
+		rollup.points[key] = tally
+	} else if preferPointObservation(point, tally.stat) {
+		tally.stat = point
+	}
+	tally.addObservation(point.Source, point.Confidence, visitor, views)
+	if countedArea.CountryCode != "" {
+		if tally.areas == nil {
+			tally.areas = make(map[LocationArea]struct{})
+		}
+		tally.areas[LocationArea{Country: countedArea.CountryCode, Region: countedArea.Region}] = struct{}{}
+	}
 }
 
-func summarizeLocationTallies[Key comparable](tallies map[Key]*locationTally, sortOrder TrafficSort, limit int) []LocationDistributionStat {
-	rows := make([]LocationDistributionStat, 0, len(tallies))
-	for _, tally := range tallies {
-		row := tally.stat
-		row.VisitCount = tally.views
-		row.UniqueVisitorCount = int64(len(tally.visitors))
-		row.Confidence = int((tally.confidenceTotal + tally.views/2) / tally.views)
-		row.SourceCounts = make([]LocationSourceCount, 0, len(tally.sourceViews))
-		for source, views := range tally.sourceViews {
-			row.SourceCounts = append(row.SourceCounts, LocationSourceCount{Source: source, VisitCount: views})
-		}
-		sort.Slice(row.SourceCounts, func(left, right int) bool { return row.SourceCounts[left].Source < row.SourceCounts[right].Source })
-		if row.Country != "" && len(row.SourceCounts) > 1 {
-			row.Source, row.Signal = locationSourceMixedGeo, ipgeo.AttributionURL
-		}
-		rows = append(rows, row)
+func preferPointObservation(candidate, current LocationDistributionStat) bool {
+	if candidate.Confidence != current.Confidence {
+		return candidate.Confidence > current.Confidence
 	}
-	sort.Slice(rows, func(left, right int) bool {
-		leftRow, rightRow := rows[left], rows[right]
-		leftCount := sortOrder.count(leftRow.VisitCount, leftRow.UniqueVisitorCount)
-		rightCount := sortOrder.count(rightRow.VisitCount, rightRow.UniqueVisitorCount)
-		if leftCount != rightCount {
-			return leftCount > rightCount
-		}
-		if leftRow.VisitCount != rightRow.VisitCount {
-			return leftRow.VisitCount > rightRow.VisitCount
-		}
-		if sortOrder == TrafficSortPageViews && leftRow.Confidence != rightRow.Confidence {
-			return leftRow.Confidence > rightRow.Confidence
-		}
-		if leftRow.Label != rightRow.Label {
-			return leftRow.Label < rightRow.Label
-		}
-		leftKey, rightKey := locationBucketKey(leftRow), locationBucketKey(rightRow)
-		if leftKey != rightKey {
-			return leftKey < rightKey
-		}
-		if leftRow.Latitude != rightRow.Latitude {
-			return leftRow.Latitude < rightRow.Latitude
-		}
-		return leftRow.Longitude < rightRow.Longitude
+	if (candidate.Region != "") != (current.Region != "") {
+		return candidate.Region != ""
+	}
+	if (candidate.Country != "") != (current.Country != "") {
+		return candidate.Country != ""
+	}
+	return locationBucketKey(candidate) < locationBucketKey(current)
+}
+
+func (tally *locationTally) summary() LocationDistributionStat {
+	row := tally.stat
+	row.VisitCount = tally.views
+	row.UniqueVisitorCount = int64(len(tally.visitors))
+	row.Confidence = int((tally.confidenceTotal + tally.views/2) / tally.views)
+	row.SourceCounts = make([]LocationSourceCount, 0, len(tally.sourceViews))
+	for source, views := range tally.sourceViews {
+		row.SourceCounts = append(row.SourceCounts, LocationSourceCount{Source: source, VisitCount: views})
+	}
+	slices.SortFunc(row.SourceCounts, func(left, right LocationSourceCount) int { return cmp.Compare(left.Source, right.Source) })
+	if len(row.SourceCounts) > 1 {
+		row.Source, row.Signal = locationSourceMixedGeo, ipgeo.AttributionURL
+	}
+	return row
+}
+
+func compareLocationRank(left, right LocationDistributionStat, order TrafficSort) int {
+	countRank := cmp.Compare(order.count(right.VisitCount, right.UniqueVisitorCount), order.count(left.VisitCount, left.UniqueVisitorCount))
+	if rank := cmp.Or(countRank, cmp.Compare(right.VisitCount, left.VisitCount)); rank != 0 {
+		return rank
+	}
+	if order == TrafficSortPageViews {
+		return cmp.Or(cmp.Compare(right.Confidence, left.Confidence), cmp.Compare(left.Label, right.Label))
+	}
+	return 0
+}
+
+func (rollup *locationRollup) summarizeLocations(limit int, order TrafficSort) []LocationDistributionStat {
+	type rankedLocation struct {
+		key string
+		row LocationDistributionStat
+	}
+	ranked := make([]rankedLocation, 0, len(rollup.locations))
+	for key, tally := range rollup.locations {
+		ranked = append(ranked, rankedLocation{key: key, row: tally.summary()})
+	}
+	slices.SortFunc(ranked, func(left, right rankedLocation) int {
+		return cmp.Or(compareLocationRank(left.row, right.row, order), cmp.Compare(left.key, right.key))
 	})
-	return rows[:min(len(rows), limit)]
+	rows := make([]LocationDistributionStat, min(len(ranked), limit))
+	for index := range rows {
+		rows[index] = ranked[index].row
+	}
+	return rows
+}
+
+func (rollup *locationRollup) summarizePoints(order TrafficSort) []LocationEdgePointStat {
+	points := make([]LocationEdgePointStat, 0, len(rollup.points))
+	for _, tally := range rollup.points {
+		areas := make([]LocationArea, 0, len(tally.areas))
+		for area := range tally.areas {
+			areas = append(areas, area)
+		}
+		slices.SortFunc(areas, func(left, right LocationArea) int {
+			return cmp.Or(cmp.Compare(left.Country, right.Country), cmp.Compare(left.Region, right.Region))
+		})
+		points = append(points, LocationEdgePointStat{LocationDistributionStat: tally.summary(), Areas: areas})
+	}
+	slices.SortFunc(points, func(left, right LocationEdgePointStat) int {
+		return cmp.Or(
+			compareLocationRank(left.LocationDistributionStat, right.LocationDistributionStat, order),
+			cmp.Compare(left.Latitude, right.Latitude),
+			cmp.Compare(left.Longitude, right.Longitude),
+		)
+	})
+	return points[:min(len(points), maxLocationEdgePoints)]
 }
 
 func (rollup *locationRollup) report(limit int, sortOrder TrafficSort) LocationReport {
@@ -219,9 +303,9 @@ func (rollup *locationRollup) report(limit int, sortOrder TrafficSort) LocationR
 		return countries[left].Country < countries[right].Country
 	})
 	return LocationReport{
-		Locations:         summarizeLocationTallies(rollup.locations, sortOrder, limit),
+		Locations:         rollup.summarizeLocations(limit, sortOrder),
 		CountryTotals:     countries,
-		EdgePoints:        summarizeLocationTallies(rollup.points, sortOrder, maxLocationEdgePoints),
+		EdgePoints:        rollup.summarizePoints(sortOrder),
 		UsesIPGeolocation: rollup.usesIPGeolocation,
 	}
 }

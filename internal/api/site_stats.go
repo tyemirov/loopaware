@@ -1085,7 +1085,7 @@ func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context
 	rollup := locationRollup{
 		locations: make(map[string]*locationTally),
 		countries: make(map[string]*countryTally),
-		points:    make(map[edgePointKey]*locationTally),
+		points:    make(map[edgePointKey]*edgePointTally),
 	}
 	for rows.Next() {
 		var group struct {

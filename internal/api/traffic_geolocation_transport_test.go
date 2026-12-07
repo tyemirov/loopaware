@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -325,10 +326,13 @@ func TestTrafficIdentityLocationRollup(testingT *testing.T) {
 	var partial api.LocationDistributionResponse
 	readReport("locations?interval=all&limit=1", &partial)
 	require.Len(testingT, partial.EdgePoints, 3)
-	require.Contains(testingT, partial.EdgePoints, api.LocationPoint{
-		Label: "Toronto", Source: "edge_geo", Signal: "cloudflare:Toronto", City: "Toronto",
-		Latitude: 43.6532, Longitude: -79.3832, Confidence: 95, VisitCount: 1, UniqueVisitorCount: 1,
-		SourceCounts: []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 1}},
+	require.Contains(testingT, partial.EdgePoints, api.LocationEdgePoint{
+		LocationPoint: api.LocationPoint{
+			Label: "Toronto", Source: "edge_geo", Signal: "cloudflare:Toronto", City: "Toronto",
+			Latitude: 43.6532, Longitude: -79.3832, Confidence: 95, VisitCount: 1, UniqueVisitorCount: 1,
+			SourceCounts: []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 1}},
+		},
+		Areas: []api.LocationArea{{Country: "CA"}},
 	})
 	require.Equal(testingT, []api.LocationCountryTotal{
 		{Country: "US", Label: "United States", VisitCount: 6, UniqueVisitorCount: 2},
@@ -338,6 +342,136 @@ func TestTrafficIdentityLocationRollup(testingT *testing.T) {
 	require.Equal(testingT, "California", partial.Locations[0].Region)
 	require.EqualValues(testingT, 5, partial.Locations[0].VisitCount)
 	require.Equal(testingT, []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 2}, {Source: "ip_geo", VisitCount: 3}}, partial.Locations[0].SourceCounts)
+}
+
+func TestTrafficIdentityLocationsReview(testingT *testing.T) {
+	testingT.Run("bundled_subdivision_names", func(testingT *testing.T) {
+		database, err := ipgeo.Open(filepath.Join("..", "..", "configs", "geoip", "dbip-country-region.mmdb"))
+		require.NoError(testingT, err)
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, database, "", []model.SiteVisit{
+			{VisitorID: visitor, IP: "193.175.54.36"},
+			{VisitorID: visitor, IP: "160.45.20.1"},
+			{VisitorID: storage.NewID(), IP: "140.147.249.7"},
+		})
+		require.Len(testingT, report.Locations, 2)
+		require.Equal(testingT, "Berlin", report.Locations[0].Region)
+		require.EqualValues(testingT, 2, report.Locations[0].VisitCount)
+		require.EqualValues(testingT, 1, report.Locations[0].UniqueVisitorCount)
+		require.Equal(testingT, "Washington DC", report.Locations[1].Region)
+		require.Equal(testingT, "US", report.Locations[1].Country)
+	})
+
+	testingT.Run("canonical_country_alias", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, nil, "", []model.SiteVisit{
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "UK", GeoRegion: "GB-ENG"},
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "GB", GeoRegion: "ENG"},
+		})
+		require.Equal(testingT, []api.LocationCountryTotal{
+			{Country: "GB", Label: "United Kingdom", VisitCount: 2, UniqueVisitorCount: 1},
+		}, report.CountryTotals)
+		require.Len(testingT, report.Locations, 1)
+		require.Equal(testingT, "England", report.Locations[0].Region)
+	})
+
+	testingT.Run("point_follows_counted_area", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "&limit=1", []model.SiteVisit{
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "US", GeoCity: "Oakland", GeoLatitude: 37.8044, GeoLongitude: -122.2712, IP: "8.8.8.8"},
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "US"},
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "US"},
+		})
+		require.Len(testingT, report.Locations, 1)
+		require.Empty(testingT, report.Locations[0].Region, "only the US country-only row makes the limit")
+		require.Len(testingT, report.EdgePoints, 1)
+		point := report.EdgePoints[0]
+		require.Equal(testingT, "Oakland", point.Label)
+		require.Empty(testingT, point.Region, "the trusted point did not report a region")
+		require.Equal(testingT, []api.LocationArea{{Country: "US", Region: "California"}}, point.Areas)
+	})
+
+	testingT.Run("coincident_points", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		visits := []model.SiteVisit{
+			{VisitorID: visitor, GeoSource: "vercel", GeoCountry: "US", GeoCity: "Oakland", GeoLatitude: 37.8044, GeoLongitude: -122.2712, IP: "8.8.8.8"},
+			{VisitorID: visitor, GeoSource: "cloudflare", GeoCountry: "US", GeoLatitude: 37.8044, GeoLongitude: -122.2712, IP: "8.8.8.8"},
+			{VisitorID: storage.NewID(), GeoSource: "cloudflare", GeoCountry: "US", GeoLatitude: 37.8044, GeoLongitude: -122.2712},
+			{GeoSource: "cloudflare", GeoLatitude: 37.8044, GeoLongitude: -122.2712},
+		}
+		database := geolocationFixture(testingT)
+		report := readReviewedLocations(testingT, database, "&limit=1", visits)
+		require.Len(testingT, report.EdgePoints, 1)
+		point := report.EdgePoints[0]
+		require.Equal(testingT, "Oakland", point.Label)
+		require.Equal(testingT, "vercel:US:Oakland", point.Signal, "the signal and the label come from the same observation")
+		require.EqualValues(testingT, 4, point.VisitCount)
+		require.EqualValues(testingT, 2, point.UniqueVisitorCount)
+		require.Equal(testingT, []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 4}}, point.SourceCounts)
+		require.Equal(testingT, []api.LocationArea{{Country: "US"}, {Country: "US", Region: "California"}}, point.Areas)
+		slices.Reverse(visits)
+		reversed := readReviewedLocations(testingT, database, "&limit=1", visits)
+		require.Equal(testingT, report.EdgePoints, reversed.EdgePoints)
+	})
+
+	testingT.Run("country_unresolved", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "", []model.SiteVisit{
+			{VisitorID: visitor, IP: "9.9.9.9", GeoSource: "cloudflare", GeoLatitude: 43.6532, GeoLongitude: -79.3832},
+			{VisitorID: visitor, IP: "9.9.9.9"},
+		})
+		require.Empty(testingT, report.CountryTotals)
+		require.Len(testingT, report.EdgePoints, 1)
+		require.Len(testingT, report.Locations, 2)
+		signals := map[string]string{}
+		for _, row := range report.Locations {
+			signals[row.Signal] = row.Label
+			require.EqualValues(testingT, 1, row.VisitCount)
+		}
+		require.Equal(testingT, map[string]string{
+			"edge_country_unresolved": "Country unresolved",
+			"missing_signal":          "Unknown location",
+		}, signals)
+		require.Equal(testingT, []api.LocationArea{}, report.EdgePoints[0].Areas)
+	})
+
+	testingT.Run("canonical_tie_before_limit", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, nil, "&sort=unique_visitors&limit=1", []model.SiteVisit{
+			{VisitorID: visitor, Locale: "en-US"},
+			{VisitorID: visitor, Timezone: "Europe/London"},
+		})
+		require.Len(testingT, report.Locations, 1)
+		require.Equal(testingT, "locale", report.Locations[0].Source)
+	})
+}
+
+func readReviewedLocations(testingT *testing.T, ipDatabase *ipgeo.Database, query string, visits []model.SiteVisit) api.LocationDistributionResponse {
+	testingT.Helper()
+	harness := newSiteTestHarness(testingT)
+	site := insertSite(testingT, harness.database, "Locations review", testVisitOrigin, testUserEmailAddress)
+	now := time.Now().UTC()
+	for _, visit := range visits {
+		visit.ID, visit.SiteID = storage.NewID(), site.ID
+		visit.URL, visit.Path, visit.OccurredAt = testVisitOriginPage, "/page", now
+		require.NoError(testingT, harness.database.Create(&visit).Error)
+	}
+	provider := api.NewDatabaseSiteStatisticsProvider(harness.database).WithIPGeolocation(ipDatabase)
+	handlers := api.NewSiteHandlers(harness.database, zap.NewNop(), testVisitOrigin, nil, provider, nil)
+	router := gin.New()
+	router.Use(func(context *gin.Context) {
+		context.Set(testSessionContextKey, &api.CurrentUser{Email: testUserEmailAddress, Role: api.RoleUser})
+	})
+	router.GET("/api/sites/:id/visits/locations", handlers.LocationDistribution)
+	server := httptest.NewServer(router)
+	testingT.Cleanup(server.Close)
+	response, err := server.Client().Get(server.URL + "/api/sites/" + site.ID + "/visits/locations?interval=all" + query)
+	require.NoError(testingT, err)
+	defer response.Body.Close()
+	require.Equal(testingT, http.StatusOK, response.StatusCode)
+	var report api.LocationDistributionResponse
+	require.NoError(testingT, json.NewDecoder(response.Body).Decode(&report))
+	return report
 }
 
 func geolocationFixture(testingT *testing.T) *ipgeo.Database {

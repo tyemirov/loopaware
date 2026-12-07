@@ -1036,10 +1036,13 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(
 		Country: "US", Region: "California", VisitCount: 1, SourceCounts: sources,
 	}}, report.Locations)
 	require.Equal(testingT, []LocationCountryTotal{{Country: "US", Label: "United States", VisitCount: 1}}, report.CountryTotals)
-	require.Equal(testingT, []LocationDistributionStat{{
-		Label: "San Francisco, California", Source: locationSourceEdgeGeo, Signal: "cloudflare:US:CA:San Francisco",
-		Country: "US", Region: "California", City: "San Francisco", Latitude: 37.7749, Longitude: -122.4194,
-		Confidence: locationConfidenceEdgeExact, VisitCount: 1, SourceCounts: sources,
+	require.Equal(testingT, []LocationEdgePointStat{{
+		LocationDistributionStat: LocationDistributionStat{
+			Label: "San Francisco, California", Source: locationSourceEdgeGeo, Signal: "cloudflare:US:CA:San Francisco",
+			Country: "US", Region: "California", City: "San Francisco", Latitude: 37.7749, Longitude: -122.4194,
+			Confidence: locationConfidenceEdgeExact, VisitCount: 1, SourceCounts: sources,
+		},
+		Areas: []LocationArea{{Country: "US", Region: "California"}},
 	}}, report.EdgePoints)
 }
 
