@@ -21,32 +21,25 @@ It also declares the React Native package, native mobile artifacts, and private 
 
 Gateway assigns a CalVer release version, which the bundled npm package also uses. The native store versions follow the platform settings below.
 
-Before the first CalVer release, use Gateway's `app-plan-release` on the clean default branch with its retained release state.
-Gateway v9.3.27 rejects the transition when it finds a retained SemVer receipt.
-Use a Gateway runtime that preserves that history and successfully plans the CalVer release before preparing artifacts.
-
-Run the complete lifecycle from this repository:
+Run the complete lifecycle from the clean, synchronized default branch:
 
 ```bash
 make deploy
 ```
 
-Gateway v9 prepares the release, publishes its artifacts, deploys the runtime, and verifies the declared surfaces.
-The optional `make release` and `make publish` targets execute their named phases.
-Each target calls the installed `mprlab-gateway` command with `release`, `publish`, or `deploy`.
-The wrapper passes the exact application Git root through `--app-root`.
+Gateway completes missing preparation and publication before it deploys and verifies the declared targets.
+`make release` stops after preparation. `make publish` includes missing preparation and stops after verified publication.
+Each target delegates to the corresponding installed Gateway command with the application Git root in `--app-root`.
+After correcting a failure, repeat the same lifecycle command. Gateway reconciles provider results and owns local pipeline cleanup.
 
 ## Gateway execution
 
 Set `MPRLAB_GATEWAY_EXECUTABLE` to select an explicit installed executable.
-The wrapper passes caller environment values unchanged.
-Gateway reads only the environment file selected by the manifest.
-Caller values take precedence.
-
 Each Gateway call uses `CI=1` and closed standard input.
 The selected manifest disables the lifecycle CI stage.
 Run `make ci` separately for source validation.
 Gateway owns lifecycle validation, artifact preparation, publication, deployment, and verification.
+Use Node.js 24.15.0 or later on the 24.x line for Gateway's bundled npm during preparation and publication.
 
 The API trusts forwarded client addresses from the owned `mprlab-runtime` network, currently `192.168.96.0/20`.
 Keep `TRUSTED_PROXY_CIDR` in the selected manifest aligned with that network when its subnet changes.
@@ -63,13 +56,8 @@ Chrome-Lighthouse visits as automated. The `browser_audit_visits_migrated` log r
 The migration preserves all rows and other fields. Historical private proxy addresses cannot recover the original client
 address and remain intact. Reports read the corrected raw flags; previously delivered emails retain their original contents.
 
-LoopAware keeps its native builders and application inputs.
-
-The full pipeline has a completion limit of five hours and 30 minutes.
-CI and release each keep a 30-minute budget. Publication keeps four hours.
-The total includes a 20-minute activation allowance and ten minutes for orchestration.
-
-Gateway uses the same `app-deploy` budget for the complete pipeline and runtime activation.
+The manifest sets completion budgets of 30 minutes for release, four hours for publication, and five hours and 30 minutes for deployment.
+Gateway starts the deployment budget after verified publication. Shorter parent deadlines still apply.
 
 ## Private inputs
 
@@ -77,10 +65,9 @@ The selected manifest binds the npm publication credential as `NPM_API_KEY`.
 Gateway supplies this captured value to npm through standard input.
 See [npm publication credentials](npm-publication.md) for the input contract and authentication diagnosis.
 
-The selected manifest declares `.mprlab/deploy/.env` through `environment.source`.
-Gateway resolves that file and process values during manifest processing for release, publication, and deployment.
-Each operation uses its captured inputs.
-The `environment.private_inputs` catalog binds private input references.
+The selected manifest's `environment.source` points to the ignored `.mprlab/deploy/.env` file.
+Gateway resolves all manifest variable references and private input assignments from that file during admission.
+Later phases reuse the same captured values.
 
 Keep secret values outside the manifest and public artifacts.
 
@@ -91,7 +78,8 @@ This command generates the production native projects under `mobile/prepared/`.
 Commit the prepared files with their source changes.
 Release verifies application identity, native configuration, and dependency versions before the native build.
 
-The adapter stages the current captured product source with the prepared native inputs.
+The adapter stages the current product source in an owned child directory of the captured `mobile/prepared` directory.
+Gateway prepares the signed outputs in its separate artifact staging directory.
 
 ## iOS build contract
 
@@ -151,7 +139,7 @@ Native preparation and release validation include this target.
 ## Signing inputs
 
 Keep the Android signing files under the ignored `configs/signing/` directory.
-Supply their paths and passwords through the caller environment or the selected `.mprlab/deploy/.env` file.
+Supply their paths and passwords in the selected `.mprlab/deploy/.env` file.
 The Android key must match `mobile/android-release-identity.json`.
 The release adapter uses `MPRLAB_APP_ROOT` to resolve private signing files from the selected checkout.
 
@@ -164,8 +152,10 @@ The private configuration supplies these inputs:
 - `LOOPAWARE_APPLE_TEAM`, `LOOPAWARE_APPLE_PROFILE`, and `LOOPAWARE_APPLE_IDENTITY`.
 - `LOOPAWARE_APPLE_CERTIFICATE_BASE64` and `LOOPAWARE_APPLE_CERTIFICATE_PASSWORD`.
 - `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID`, and `APP_STORE_CONNECT_API_KEY_PATH`.
-- `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH`, `NPM_API_KEY`, and `GH_TOKEN`.
-- `JAVA_HOME` and `ANDROID_HOME` for the Android toolchain.
+- `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH` and `NPM_API_KEY`.
+
+Gateway can use the authenticated GitHub CLI session or a `GH_TOKEN` assignment in the selected file.
+Provide `JAVA_HOME` and `ANDROID_HOME` through the Android toolchain environment.
 
 The Apple certificate value contains the base64 PKCS#12 identity, including its private key.
 The profile and certificate identifier must match that identity and the selected application.

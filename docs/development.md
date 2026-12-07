@@ -6,7 +6,7 @@
 
 Install Go 1.27, Docker with Compose, Node.js 24 or later, npm, Python 3, and `uv`.
 Full `make ci` also requires the installed `mprlab-gateway` runtime.
-See [publication qualification](npm-publication.md#npm-version-verification) for the local runtime requirements.
+See [deployment policy checks](npm-publication.md#deployment-policy-checks) for the selected Gateway version and local requirements.
 The test runner requires a local Docker endpoint and installs the locked browser test dependencies.
 Native build prerequisites are in the [deployment guide](deployment.md).
 
