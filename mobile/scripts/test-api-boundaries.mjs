@@ -358,11 +358,31 @@ for (const [endpoint, field] of [["stats", "top_pages"], ["attribution", "source
 
 const locationPath = "/api/sites/site-1/visits/locations";
 const londonCountry = { country: "GB", label: "United Kingdom", visit_count: 5, unique_visitor_count: 2 };
-const londonEdgePoint = { ...validLocation, source: "edge_geo", confidence: 95, source_counts: [{ source: "edge_geo", visit_count: 5 }] };
+const england = { country: "GB", region: "England" };
+const londonEdgePoint = { ...validLocation, source: "edge_geo", confidence: 95, source_counts: [{ source: "edge_geo", visit_count: 5 }], areas: [england] };
 const sharedLocationReport = JSON.parse(fs.readFileSync(path.join(mobileRoot, "..", "tests", "fixtures", "location-rollup.json"), "utf8"));
 const validLocationReport = { ...basePayloads[locationPath], ...sharedLocationReport };
 const locationClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: validLocationReport }));
 assert.deepEqual((await locationClient.siteDashboard(site, "30days")).locations, validLocationReport);
+
+const unresolvedEdgePoint = { ...londonEdgePoint, label: "Edge coordinates", signal: "cloudflare", country: "", latitude: 43.6532, longitude: -79.3832, areas: [] };
+const reportWithPointAreas = { ...validLocationReport, country_totals: [londonCountry], edge_points: [londonEdgePoint, unresolvedEdgePoint], locations: [] };
+const pointAreasClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: reportWithPointAreas }));
+assert.deepEqual((await pointAreasClient.siteDashboard(site, "30days")).locations, reportWithPointAreas);
+
+for (const areas of [undefined, null, {}, [null], [{ country: "GBR", region: "England" }], [{ country: "GB" }],
+  [{ country: "GB", region: 1 }], [england, england],
+]) {
+  const payload = { ...reportWithPointAreas, edge_points: [{ ...londonEdgePoint, areas }] };
+  const client = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: payload }));
+  await assert.rejects(client.siteDashboard(site, "30days"), /invalid location report.*areas/, `Expected rejection of point areas ${JSON.stringify(areas)}`);
+}
+
+const coincidentPoints = [londonEdgePoint, { ...londonEdgePoint, label: "Westminster", city: "Westminster", areas: [{ country: "GB", region: "" }] }];
+const duplicatePointClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({
+  ...basePayloads, [locationPath]: { ...reportWithPointAreas, edge_points: coincidentPoints },
+}));
+await assert.rejects(duplicatePointClient.siteDashboard(site, "30days"), /invalid location report.*same coordinates/);
 
 for (const invalidReport of [null, { locations: null }, { country_totals: null }, { country_totals: undefined }, { edge_points: null }, { edge_points: {} },
   { uses_ip_geolocation: undefined }, { uses_ip_geolocation: "false" },

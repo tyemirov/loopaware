@@ -25,6 +25,7 @@ import type {
   AttributionPoint,
   DeviceTypePoint,
   FeedbackMessage,
+  LocationArea,
   LocationCounts,
   LocationCountryTotal,
   LocationEvidenceSource,
@@ -50,6 +51,7 @@ const maxAvatarBytes = 1 << 20;
 const uniqueVisitorsSortQuery = "&sort=unique_visitors";
 const maxFaviconBytes = 128 * 1024;
 const faviconTransferLimit = 4;
+const locationCountryCode = /^[A-Z]{2}$/;
 const locationEvidenceSources = {
   edge_geo: true, ip_geo: true, timezone: true, locale: true, network: true, unknown: true,
 } satisfies Record<LocationEvidenceSource, true>;
@@ -465,6 +467,22 @@ function readLocationRecord<T extends LocationRow>(location: T, fieldName: strin
   return location;
 }
 
+function readLocationPoint(point: LocationPoint): LocationPoint {
+  readLocationRecord(point, "edge_points");
+  if (point.source !== "edge_geo") throw invalidLocation("edge_points must use trusted edge geolocation.");
+  const areaIdentities = new Set<string>();
+  for (const area of readLocationArray<LocationArea>(point.areas, "edge point areas")) {
+    if (typeof area !== "object" || area === null || typeof area.country !== "string" ||
+        !locationCountryCode.test(area.country) || typeof area.region !== "string") {
+      throw invalidLocation("Edge point areas must contain a country code and a region string.");
+    }
+    const identity = JSON.stringify([area.country, area.region]);
+    if (areaIdentities.has(identity)) throw invalidLocation("Edge point areas must be unique.");
+    areaIdentities.add(identity);
+  }
+  return point;
+}
+
 function readLocationDistribution(payload: unknown, siteID: string, interval: TrafficInterval): LocationDistribution {
   if (typeof payload !== "object" || payload === null) throw invalidLocation("Expected a report.");
   const report = payload as LocationDistribution;
@@ -475,16 +493,14 @@ function readLocationDistribution(payload: unknown, siteID: string, interval: Tr
   const locations = readLocationArray<LocationRow>(report.locations, "locations").map(location => readLocationRecord(location, "locations"));
   const countryTotals = readLocationArray<LocationCountryTotal>(report.country_totals, "country_totals").map(total => {
     readVisitorBucket(total, "country_totals");
-    if (typeof total.country !== "string" || !/^[A-Z]{2}$/.test(total.country) || typeof total.label !== "string" || !total.label.trim()) {
+    if (typeof total.country !== "string" || !locationCountryCode.test(total.country) || typeof total.label !== "string" || !total.label.trim()) {
       throw invalidLocation("country_totals contains an invalid country code or label.");
     }
     return total;
   });
-  const edgePoints = readLocationArray<LocationPoint>(report.edge_points, "edge_points").map(point => {
-    readLocationRecord(point, "edge_points");
-    if (point.source !== "edge_geo") throw invalidLocation("edge_points must use trusted edge geolocation.");
-    return point;
-  });
+  const edgePoints = readLocationArray<LocationPoint>(report.edge_points, "edge_points").map(readLocationPoint);
+  const coordinates = new Set(edgePoints.map(point => JSON.stringify([point.latitude, point.longitude])));
+  if (coordinates.size !== edgePoints.length) throw invalidLocation("edge_points contains multiple points at the same coordinates.");
   return { ...report, locations, country_totals: countryTotals, edge_points: edgePoints };
 }
 

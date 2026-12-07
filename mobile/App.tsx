@@ -39,6 +39,7 @@ import type {
   Account,
   DashboardTab,
   FeedbackMessage,
+  LocationArea,
   LocationCounts,
   LocationDistribution,
   LocationEvidenceSource,
@@ -870,16 +871,17 @@ function isGeographicLocation({ source }: LocationRow): boolean {
   return source === "edge_geo" || source === "ip_geo" || source === "mixed_geo";
 }
 
-function locationAreaIdentity({ country, region, label }: LocationRow | LocationPoint): string {
-  return JSON.stringify(country ? ["area", country, region] : ["area", label]);
-}
-
 function locationRowIdentity(location: LocationRow): string {
-  return isGeographicLocation(location) ? locationAreaIdentity(location) : JSON.stringify([location.source, location.signal, location.label]);
+  return isGeographicLocation(location) ? JSON.stringify(["area", location.country, location.region])
+    : JSON.stringify([location.source, location.signal, location.label]);
 }
 
 function locationPointIdentity(point: LocationPoint): string {
-  return JSON.stringify([point.country, point.region, point.city, point.latitude, point.longitude]);
+  return JSON.stringify([point.latitude, point.longitude]);
+}
+
+function pointHasArea(point: LocationPoint, area: LocationArea): boolean {
+  return point.areas.some(association => association.country === area.country && association.region === area.region);
 }
 
 function locationCountSummary(location: LocationCounts): string {
@@ -901,7 +903,10 @@ function locationRowDetail(location: LocationRow, point?: LocationPoint): string
     case "timezone": return "Reported by the visitor’s browser.";
     case "locale": return "Region from the browser’s preferred language.";
     case "network": return "The visit came from a local or private network.";
-    case "unknown": return location.signal === "timezone_unknown" ? "Unrecognized browser time zone." : "No geographic information was available.";
+    case "unknown":
+      if (location.signal === "edge_country_unresolved") return "Trusted edge coordinates with an unresolved country.";
+      if (location.signal === "timezone_unknown") return "Unrecognized browser time zone.";
+      return "No geographic information was available.";
   }
 }
 
@@ -952,14 +957,17 @@ function LocationBreakdown({ report }: { report: LocationDistribution }) {
   const { locations, country_totals: countries, edge_points: edgePoints, uses_ip_geolocation: usesIPGeolocation } = report;
   const rankedRows = useMemo(() => [...locations].sort((a, b) =>
     Number(isGeographicLocation(b)) - Number(isGeographicLocation(a)) ||
-    b.unique_visitor_count - a.unique_visitor_count || b.visit_count - a.visit_count || a.label.localeCompare(b.label)), [locations]);
+    b.unique_visitor_count - a.unique_visitor_count || b.visit_count - a.visit_count), [locations]);
   const markers = useMemo(() => locationMapMarkers(edgePoints), [edgePoints]);
   const [selection, setSelection] = useState<LocationSelection | null>(null);
   const [frameWidth, setFrameWidth] = useState<number | null>(null);
-  const selectedMarker = markers.find(({ location }) => selection?.kind === "point"
-    ? locationPointIdentity(location) === selection.id
-    : locationAreaIdentity(location) === selection?.id);
-  const selectedRowID = selection?.kind === "row" ? selection.id : selectedMarker ? locationAreaIdentity(selectedMarker.location) : null;
+  const requestedRow = selection?.kind === "row" ? locations.find(location => locationRowIdentity(location) === selection.id) : undefined;
+  const selectedMarker = markers.find(({ location }) => {
+    if (selection?.kind === "point") return locationPointIdentity(location) === selection.id;
+    return requestedRow !== undefined && isGeographicLocation(requestedRow) && pointHasArea(location, requestedRow);
+  });
+  const selectedRow = requestedRow ?? (selectedMarker && locations.find(location =>
+    isGeographicLocation(location) && pointHasArea(selectedMarker.location, location)));
   const canvasWidth = frameWidth === null ? null : Math.min(locationMapWidth, frameWidth);
   const labelWidth = selectedMarker && canvasWidth ? canvasWidth : locationMapWidth;
   const image = useMemo(() => locationMapImage(countries, markers, colors, labelWidth, selectedMarker), [countries, markers, colors, labelWidth, selectedMarker]);
@@ -985,7 +993,7 @@ function LocationBreakdown({ report }: { report: LocationDistribution }) {
 
   function renderLocationRow(location: LocationRow) {
     const id = locationRowIdentity(location);
-    const selected = selectedRowID === id;
+    const selected = selectedRow === location;
     const label = location.source === "timezone" ? location.signal : location.label;
     const context = locationContextNote(location);
     const note = isGeographicLocation(location) ? location.source_counts.map(count =>

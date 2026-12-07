@@ -195,11 +195,14 @@ type LocationSourceCount = {
   visit_count: number;
 };
 
-type LocationRecord = LocationCounts & {
-  label: string;
-  signal: string;
+export type LocationArea = {
   country: string;
   region: string;
+};
+
+type LocationRecord = LocationCounts & LocationArea & {
+  label: string;
+  signal: string;
   city: string;
   latitude: number;
   longitude: number;
@@ -207,7 +210,7 @@ type LocationRecord = LocationCounts & {
   source_counts: LocationSourceCount[];
 };
 
-export type LocationPoint = LocationRecord & { source: "edge_geo" };
+export type LocationPoint = LocationRecord & { source: "edge_geo"; areas: LocationArea[] };
 
 export type LocationRow = LocationRecord & { source: LocationEvidenceSource | "mixed_geo" };
 

@@ -31,10 +31,12 @@ const trendPoints = [
 /** @typedef {import("../src/types").LocationPoint} LocationPoint */
 /** @typedef {Partial<Omit<import("../src/types").LocationDistribution, "site_id" | "interval">>} LocationReportFixture */
 
-/** @param {Pick<LocationPoint, "label" | "country" | "region" | "latitude" | "longitude" | "visit_count" | "unique_visitor_count">} values @returns {LocationPoint} */
-function edgePoint(values) {
+/** @param {Pick<LocationPoint, "label" | "country" | "region" | "latitude" | "longitude" | "visit_count" | "unique_visitor_count"> & Partial<Pick<LocationPoint, "areas">>} point @returns {LocationPoint} */
+function edgePoint({ areas, ...values }) {
   return { ...values, source: "edge_geo", signal: "cloudflare", city: values.label, confidence: 95,
-    source_counts: [{ source: "edge_geo", visit_count: values.visit_count }] };
+    source_counts: [{ source: "edge_geo", visit_count: values.visit_count }],
+    areas: areas ?? (values.country ? [{ country: values.country, region: values.region }] : []),
+  };
 }
 
 /** @param {Pick<LocationRow, "label" | "country" | "region" | "visit_count" | "unique_visitor_count"> & Partial<Pick<LocationRow, "signal" | "latitude" | "longitude">> & { source: LocationRow["source_counts"][number]["source"] }} values @returns {LocationRow} */
@@ -45,7 +47,8 @@ function locationRow(values) {
 
 /** @param {LocationPoint} point @param {string} label @returns {LocationRow} */
 function regionForPoint(point, label) {
-  return { ...point, label, city: "", latitude: 0, longitude: 0, confidence: 0 };
+  const { areas, ...evidence } = point;
+  return { ...evidence, label, city: "", latitude: 0, longitude: 0, confidence: 0 };
 }
 
 const locationPoints = [
@@ -76,6 +79,52 @@ class ProtocolFileReader {
   }
   abort() { this.aborted = true; }
 }
+
+const usOnly = { country: "US", region: "" };
+const california = { country: "US", region: "California" };
+await scenario("mobile Locations follows counted point areas, API ties and unresolved country context", {
+  initialSession: true, trafficProfile: "detailed", locationReport: {
+    locations: [
+      { ...locationRow({ label: "Country unresolved", source: "unknown", signal: "edge_country_unresolved", country: "", region: "", visit_count: 4, unique_visitor_count: 3 }), source_counts: [{ source: "edge_geo", visit_count: 4 }] },
+      locationRow({ label: "United States", ...usOnly, source: "edge_geo", visit_count: 3, unique_visitor_count: 2 }),
+      { ...locationRow({ label: "California, United States", ...california, source: "ip_geo", visit_count: 3, unique_visitor_count: 2 }), source: "mixed_geo", source_counts: [{ source: "edge_geo", visit_count: 1 }, { source: "ip_geo", visit_count: 2 }] },
+      locationRow({ label: "Unknown location", source: "unknown", signal: "missing_signal", country: "", region: "", visit_count: 1, unique_visitor_count: 0 }),
+    ],
+    country_totals: [{ country: "US", label: "United States", visit_count: 6, unique_visitor_count: 3 }],
+    edge_points: [
+      edgePoint({ label: "Berkeley", ...california, latitude: 37.8715, longitude: -122.273, visit_count: 3, unique_visitor_count: 2, areas: [usOnly, california] }),
+      edgePoint({ label: "Oakland", ...usOnly, latitude: 37.8044, longitude: -122.2712, visit_count: 1, unique_visitor_count: 1, areas: [california] }),
+      edgePoint({ label: "Edge coordinates", country: "", region: "", latitude: 43.6532, longitude: -79.3832, visit_count: 4, unique_visitor_count: 3 }),
+    ],
+    uses_ip_geolocation: true,
+  },
+}, async app => {
+  await app.press("Traffic");
+  const country = "Select United States location";
+  const region = "Select California, United States location";
+  const unresolved = "Select Country unresolved";
+  const missing = "Select Unknown location";
+  const sharedPoint = "Show Berkeley on map";
+  const refinesCountry = "Show Oakland on map";
+  const unresolvedPoint = "Show Edge coordinates on map";
+  const rows = [country, region, unresolved, missing];
+  const rowOrder = app.buttonLabels().filter(label => rows.includes(label));
+  const choices = [...rows, sharedPoint, refinesCountry, unresolvedPoint];
+  const selections = [];
+  for (const label of [country, region, sharedPoint, refinesCountry, unresolvedPoint, unresolved]) {
+    await app.press(label);
+    selections.push(choices.filter(choice => app.selected(choice)));
+  }
+  const unresolvedDetail = app.buttonText(unresolved);
+  await app.press(missing);
+  assert.deepEqual({ rowOrder, selections, unresolvedDetail, missingDetail: app.buttonText(missing), markers: app.mapMarkerSizes().length }, {
+    rowOrder: rows,
+    selections: [[country, sharedPoint], [region, sharedPoint], [country, sharedPoint], [region, refinesCountry], [unresolvedPoint], [unresolved]],
+    unresolvedDetail: "Country unresolved 3 4 Trusted edge coordinates with an unresolved country.",
+    missingDetail: "Unknown location 0 1 No geographic information was available.",
+    markers: 3,
+  });
+});
 
 await scenario("mobile Locations uses all country counts and selects the trusted point within a merged region", {
   initialSession: true, trafficProfile: "detailed", locationReport: { limit: 1, ...sharedLocationReport },
