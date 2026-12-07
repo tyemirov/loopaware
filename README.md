@@ -62,7 +62,7 @@ The traffic profile is fixed when you create a site.
 
 The detailed browser client stores a persistent visitor identifier in `localStorage`.
 Unique visitors measure distinct recorded identifiers, rather than verified individuals.
-Location signals are estimates with source and confidence metadata.
+Location estimates include their source and any available confidence metadata.
 Daily counts measure accepted requests, including repeat requests.
 
 Feedback contact details and subscriber addresses have separate records from analytics.
