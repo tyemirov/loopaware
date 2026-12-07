@@ -38,6 +38,12 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B188] (P2) {B187} Align LoopAware deployment guidance and checks with Gateway v9.3.27.
+  The runbooks still allowed caller overrides for manifest inputs and instructed operators to inspect retained pipeline state. The deployment test also failed on the installed release because it overrode Gateway's Ansible runner.
+  The current guidance uses the selected environment file, Gateway's retry and cleanup, and separate phase deadlines. Android signing diagnostics identify the manifest environment file. Mobile CI uses the published v9.3.27 package.
+  The installed planner accepted the CalVer manifest on clean `master` with zero changes. All 32 deployment policy cases passed with the installed runner, including conflicting caller values, independent phase budgets, and npm visibility. The mobile adapter, prepared input, and workflow checks passed.
+  Changed files include `docs/deployment.md`, `docs/development.md`, `docs/npm-publication.md`, `docs/setup.md`, `.mprlab/AGENTS.APPLE.md`, `.mprlab/AGENTS.DEPLOYMENT.md`, `.mprlab/MOBILE-CI.md`, `.mprlab/POLICY.REPOSITORY.md`, both copies of `android-signing.mjs` and `signing-inputs.mjs`, `scripts/setup-mobile-ci-gateway.mjs`, `tests/deployment/test_npm_visibility.py`, `tests/mobile/android-signing.mjs`, `tests/mobile/gateway-runtime-setup.mjs`, and this tracker.
+
 - [x] [B187] (P1) {B143} Keep the mobile build workspace inside the captured artifact.
   Gateway v9.3.27 rejected mobile preparation because the adapter created its workspace outside the captured source.
   The adapter now creates an owned child directory under the captured `mobile/prepared` source. Gateway captures that source outside Git metadata, so Metro can index the stage.

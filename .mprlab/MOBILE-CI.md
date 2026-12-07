@@ -12,7 +12,7 @@ The job adds its installation directory through `GITHUB_PATH`. The download uses
 The pinned artifact comes from the [official Google release](https://github.com/google/bundletool/releases/tag/1.18.3).
 The SDK checks Node, npm, Java, and bundletool before the controlled Gradle boundary.
 This signing fixture stops before bundle compilation and does not require Android SDK build tools.
-The job installs the published Gateway `v7.0.9` package for `linux-amd64` before `make ci-mobile`.
+The job installs the published Gateway `v9.3.27` package for `linux-amd64` before `make ci-mobile`.
 The installer uses the synthetic signing fixture manifest and synthetic inputs.
 The application deployment manifest and private inputs stay unchanged.
 
@@ -34,15 +34,6 @@ Run `make mobile-ci-bundletool-check` for download and installation failure hand
 Run `make mobile-adapter-check` with the selected installed Gateway for the real SDK and generated Gradle boundary.
 The synthetic setup test does not establish actual GitHub access or Linux runtime installation.
 The hosted job must verify those operations with the approved read credential.
-
-On October 27, 2026, the configured credential installed Gateway successfully in the hosted job.
-The real local npm launcher and official JAR passed version qualification with Java 21.
-Final local canonical CI passed in 705.042 seconds with all 475 browser cases.
-Automatic hosted run `40573676180` passed all six matrix jobs and the required aggregate job.
-Its Mobile job verified the Linux Gateway runtime and the real bundletool and generated Gradle boundary.
-B145 is closed after these code validation results. These results do not establish publication or deployment.
-Fix a failed hosted job before a new push. Let that push trigger CI automatically.
-
 
 ## First Failure
 

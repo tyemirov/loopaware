@@ -12,9 +12,7 @@ Apply this section when the task changes or validates a selected application man
 - Use the fixed `artifacts`, `publications`, and `targets` catalogs.
 - Use explicit identity lists and ordered command lists.
 - Declare CI and execution policy in the selected manifest's `lifecycle` field.
-- Apply the current iOS baseline below before the manifest preservation rules.
-- After this cutover, accept each manifest that an earlier versionless gateway accepted.
-- After this cutover, keep each accepted field name, type, requirement, and function.
+- Apply the current iOS baseline below and validate the selected manifest against the installed Gateway schema.
 - A field added to an existing shape must be optional.
 - A field added to an existing shape must have one canonical default.
 - Normalize that default before manifest identity calculation.
@@ -54,7 +52,8 @@ Apply this section to deployment or publication work for a browser frontend.
 Apply this section when the repository uses the selected-manifest lifecycle or owns Gateway infrastructure operations.
 
 - Use the installed `mprlab-gateway` runtime for application and infrastructure operations.
-- Preserve `make release && make publish && make deploy` as the application operator command.
+- Use `make deploy` for the complete application lifecycle.
+- Use `make release` for preparation or `make publish` to finish at verified publication.
 - Pass the selected application Git root through `--app-root`.
 - Use `MPRLAB_GATEWAY_EXECUTABLE` for an explicit installed command.
 - Preserve application source validation, release policy, resource ownership, private inputs, and sealed receipts.
@@ -62,41 +61,21 @@ Apply this section when the repository uses the selected-manifest lifecycle or o
 - Keep Gateway inventory and private config under `MPRLAB_GATEWAY_OPERATOR_ROOT`.
 - Use `$HOME/.config/mprlab-gateway` as the default operator root.
 - Select an explicit version with `mprlab-gateway install --version <version>` to change the active runtime.
-- Use Gateway source for repository CI, release preparation, and Gateway publication.
 - Keep installation, application operations, and operator-controlled production activation as separate gates.
+- Repeat the same lifecycle command after correcting a failure. Gateway owns reconciliation and local pipeline cleanup.
 
 ## Manifest Environment Resolution
 
-Use this contract for Gateway lifecycle operations that use a selected manifest.
-Manifest processing is the only boundary that reads environment values for Gateway configuration.
+Apply this section to Gateway lifecycle operations that use a selected manifest.
 
-- Let manifest values include environment variable references.
-- Use the optional `environment.source` field for a relative or absolute environment file path specified in the manifest.
-- Use the selected consuming repository as the root for relative paths.
-- When the manifest has no `environment.source` field, use only process values.
-- Reject a selected file that is missing or that you cannot read, even when process values are available.
-- When the two sources have a value for a variable, use its process value.
-- Use only the path specified by `environment.source` for an environment file.
-- Do not use a default path or examine other paths for environment files.
-- Do not make an environment file necessary because of a resource kind or lifecycle phase.
-- Read environment values one time at the manifest boundary.
-- During manifest processing, change environment variable references to their values.
-- Validate the configuration before CI, builds, host contact, or provider effects.
-- For each missing necessary reference value, reject the manifest with its variable name and manifest location.
-- Keep private values out of error messages and public diagnostics.
-- Give the validated configuration to subsequent operations.
-- Do not read environment variables or environment files for configuration after manifest processing.
-- Do not change environment references to values in downstream Go, Python, Ansible, or shell code.
-- Supply deployment, publication, and signing credentials from the validated configuration.
-- Keep private configuration values outside public artifacts, plans, receipts, state documents, and logs.
-- Keep each selected application's validated configuration separate.
-- Validate all selected manifests before application-set effects.
-- Use only the selected resources and their specified dependency tree for readiness checks.
-
-Environment files are optional inputs to manifest processing.
-They are not a separate deployment specification or a necessary credential store.
-Provider-native credential stores are provider inputs under their specified contracts.
-They cannot supply Gateway configuration that the selected manifest does not include.
+- Set `environment.source` to a literal path whenever the manifest references variables. Resolve relative paths from the application Git root.
+- Resolve public variable references and private input assignments exclusively from the selected file.
+- Allow a literal-only manifest to omit the source. Require any explicitly selected file to be readable.
+- Capture the file once during manifest admission. Keep a separate capture for each application and reuse it throughout that application's lifecycle.
+- Validate the whole selected manifest before CI, builds, host contact, or provider calls. Report missing names and their manifest locations.
+- Validate every selected manifest before application-set effects. Check readiness against the selected resources and their declared dependencies.
+- Use the ordinary process environment for native tools and other process context. Use provider-native credential stores where the Gateway provider contract permits them.
+- Keep captured private values outside command arguments, logs, public artifacts, plans, receipts, and state documents.
 
 ## Native Preparation Authority
 

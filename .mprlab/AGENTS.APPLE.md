@@ -33,7 +33,7 @@ Keep separate named products and workflows when an application has both distribu
 
 - Use `APP_STORE_ELIGIBLE` or `INTERNAL_ONLY` for macOS store distribution.
 - Use `DEVELOPER_ID` for direct notarized distribution.
-- Declare direct distribution with `macos_application` and publish through GitHub Releases.
+- Declare direct distribution in `artifacts.macos[]` and publish through `publications.github_releases.macos[]`.
 - Preserve cloud signing, notarization, provider checks, and retained build evidence for macOS.
 - Keep local iOS toolchain and signing requirements out of the macOS cloud operation.
 
@@ -43,12 +43,12 @@ MPRLab-Gateway owns shared native build execution, signing, store publication, a
 Each application owns its identifiers, native project, shared scheme, dependencies, version policy, and selected private inputs.
 
 - Keep iOS identifiers and build inputs in the application adapter and the selected deployment manifest.
-- Keep macOS cloud declarations in `.mprlab/apple-build.json` and the selected deployment manifest.
+- Keep macOS cloud profiles in `build_profiles.apple_cloud[]` in the selected deployment manifest.
 - For iOS, invoke the shared Gateway builder through the repository-owned application adapter.
-- For iOS, use `mobile_application`, its `build.ios` adapter, and Gateway's `mobile-build-operation` command.
+- For iOS, use `artifacts.mobile[]`, its `build.ios` adapter, and Gateway's `mobile-build-operation` command.
 - Keep the adapter limited to application request construction and exit-status propagation.
 - Execute the adapter and native inputs from the selected source commit.
-- Let Gateway read the selected repository's `configs/.env.<owner>` for private inputs.
+- Declare private inputs and their environment source in the selected manifest.
 - Keep provider authentication, artifact checks, submission journals, and retry decisions in Gateway.
 - Keep each macOS product within its declared shared Gateway contract.
 
