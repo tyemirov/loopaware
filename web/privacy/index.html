@@ -153,6 +153,8 @@ body{font:16px/1.5 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0
 
           <p>LoopAware stores the sender’s IP address and User-Agent with each feedback submission. The User-Agent contains browser and device information. These fields follow the same retention and deletion policy as the feedback message.</p>
 
+          <p>For detailed traffic analytics, LoopAware stores the visitor’s connection IP and any browser timezone sent by the collector. LoopAware uses an on-server database to estimate country and region from public IP addresses for traffic reports. The database provider does not receive visitor IP addresses.</p>
+
           <h2 class="h5 fw-semibold mt-4 mb-2">Aggregate Analytics</h2>
           <p>A site can use daily aggregate counts. This collector stores only the site identifier, UTC date, and accepted request count. It does not store individual visits, visitor identifiers, device records, page addresses, or IP addresses. Network transport processes an IP address to deliver the request. The count client sends no cookies or referrer.</p>
           <p>Daily counts do not identify unique people or installations. The collection profile is fixed when the site is created. Feedback and operator accounts have separate data records.</p>
