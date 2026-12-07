@@ -32,7 +32,8 @@
       "confidence": 95,
       "visit_count": 1,
       "unique_visitor_count": 1,
-      "source_counts": [{"source": "edge_geo", "visit_count": 1}]
+      "source_counts": [{"source": "edge_geo", "visit_count": 1}],
+      "areas": [{"country": "US", "region": "California"}]
     },
     {
       "label": "San Francisco, California",
@@ -46,7 +47,8 @@
       "confidence": 95,
       "visit_count": 1,
       "unique_visitor_count": 1,
-      "source_counts": [{"source": "edge_geo", "visit_count": 1}]
+      "source_counts": [{"source": "edge_geo", "visit_count": 1}],
+      "areas": [{"country": "US", "region": "California"}]
     }
   ],
   "uses_ip_geolocation": true

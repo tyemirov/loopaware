@@ -75,6 +75,38 @@ test('world map shades every reported country and plots both edge points from a 
   await testInfo.attach('map-location-precision', { body: await locationsPanel.screenshot(), contentType: 'image/png' });
 });
 
+test('web map keeps a trusted point and separates unresolved and missing location context', async ({ page }) => {
+  const site = await createTestSite(config, buildSessionCookie(config, admin), {
+    name: buildUniqueName('Location signals'), allowedOrigin: buildUniqueOrigin('location-signals'), ownerEmail: config.adminEmail,
+  });
+  const context = {
+    ...locationRollup.locations[0], source: 'unknown', country: '', region: '', visit_count: 1, unique_visitor_count: 1,
+  };
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: {
+    site_id: site.id, interval: 'all', limit: 10, country_totals: [], uses_ip_geolocation: false,
+    locations: [
+      { ...context, label: 'Country unresolved', signal: 'edge_country_unresolved', source_counts: [{ source: 'edge_geo', visit_count: 1 }] },
+      { ...context, label: 'Unknown location', signal: 'missing_signal', source_counts: [{ source: 'unknown', visit_count: 1 }] },
+    ],
+    edge_points: [{
+      ...locationRollup.edge_points[0], label: 'Edge coordinates', signal: 'cloudflare',
+      country: '', region: '', city: '', confidence: 88, areas: [],
+    }],
+  } }));
+  await openDashboard(page, config, admin);
+  await selectSite(page, site.id);
+  await page.locator('#dashboard-section-tab-traffic').click();
+  const locations = page.locator('#locations-map');
+  const map = locations.getByRole('img', { name: /Visitor location map/ });
+  await expect(map.locator('.traffic-map__marker')).toHaveCount(1);
+  await expect(map.locator('.traffic-map__country')).toHaveCount(0);
+  const rows = locations.getByRole('list', { name: 'Location context' }).getByRole('listitem');
+  await expect(rows).toHaveText([
+    'Country unresolved · 1 unique visitor · 1 page view',
+    'Unknown location · 1 unique visitor · 1 page view',
+  ]);
+});
+
 for (const includeIPRow of [true, false]) {
   test(`web map preserves country counts, context, and DB-IP credit with visible IP rows=${includeIPRow}`, async ({ page }) => {
     const site = await createTestSite(config, buildSessionCookie(config, admin), {

@@ -799,12 +799,16 @@ test('location map shows edge page views with proportional bubbles', async ({ pa
     { ...losAngeles, visit_count: 3, unique_visitor_count: 2 },
     { ...losAngeles, label: 'New York', city: 'New York', region: 'New York', signal: newYorkSignal, latitude: 40.7128, longitude: -74.006, visit_count: 2 },
     { ...losAngeles, label: 'London', city: 'London', country: 'GB', region: 'England', signal: londonSignal, latitude: 51.5072, longitude: -0.1276 },
-  ].map(point => ({ ...point, source_counts: [{ source: 'edge_geo', visit_count: point.visit_count }] }));
+  ].map(point => ({
+    ...point,
+    source_counts: [{ source: 'edge_geo', visit_count: point.visit_count }],
+    areas: [{ country: point.country, region: point.region }],
+  }));
   const countryTotals = [
     { country: 'US', label: 'United States', visit_count: 5, unique_visitor_count: 3 },
     { country: 'GB', label: 'United Kingdom', visit_count: 1, unique_visitor_count: 1 },
   ];
-  const locations = edgePoints.map(point => ({
+  const locations = edgePoints.map(({ areas, ...point }) => ({
     ...point,
     label: `${point.region}, ${countryTotals.find(country => country.country === point.country).label}`,
     signal: 'edge_geo', city: '', latitude: 0, longitude: 0, confidence: 0,
