@@ -75,7 +75,7 @@ test('the actual adapter stages added/edited/deleted captured product source and
   assert.equal(observed.podfile, true); assert.equal(observed.workspace, true); assert.equal(observed.devClient, undefined);
   assert.equal(observed.publicSourceMarker, 'captured-current');
   assert.notEqual(observed.request.source_root, fixture.prepared);
-  assert.equal(dirname(observed.request.source_root), fixture.directory);
+  assert.equal(dirname(observed.request.source_root), fixture.prepared, 'Gateway requires the build workspace inside the captured mobile artifact');
   assert.equal(existsSync(observed.request.source_root), false, 'native failure must remove only the owned build stage');
   assert.equal(existsSync(fixture.prepared), true);
 }));

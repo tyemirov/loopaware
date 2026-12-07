@@ -1,16 +1,18 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { stageStoreSource } from '../../mobile/scripts/record-store-preparation.mjs';
+import { copyPreparedPublicInputs, stageStoreSource } from '../../mobile/scripts/record-store-preparation.mjs';
 const repository = resolve('.');
 const prepared = resolve('mobile/prepared');
 const temporary = await mkdtemp(join(tmpdir(), 'loopaware-store-bundles-'));
-let source;
 try {
-  source = stageStoreSource(repository, prepared);
+  const capturedPrepared = join(temporary, 'mobile', 'prepared');
+  copyPreparedPublicInputs(prepared, capturedPrepared);
+  const source = stageStoreSource(repository, capturedPrepared);
+  assert.equal(dirname(source), capturedPrepared, 'The bundle fixture must own its native stage.');
   const environment = { ...process.env, CI: '1', NODE_ENV: 'production' };
   delete environment.NO_COLOR;
   console.info('Current staged native source: ' + source);
@@ -25,6 +27,5 @@ try {
   }
   console.info('Android and iOS production JavaScript bundles compile through the native build entry points.');
 } finally {
-  try { if (source) await rm(source, { recursive: true, force: true }); }
-  finally { await rm(temporary, { recursive: true, force: true }); }
+  await rm(temporary, { recursive: true, force: true });
 }

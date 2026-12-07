@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { mkdir, mkdtemp, writeFile, symlink, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { dirname, join, resolve, isAbsolute } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const repository = resolve(import.meta.dirname, '../..');
@@ -255,21 +255,22 @@ async function qualify(root, fixture) {
 }
 
 await mkdir(join(repository, '_scratch'), { recursive: true });
-const fixture = await mkdtemp(join(repository, '_scratch/v8-glob-compatibility-'));
-let staged;
+const temporary = await mkdtemp(join(repository, '_scratch/v8-glob-compatibility-'));
+const fixture = join(temporary, 'corpus');
 try {
   consumers(mobile); consumers(prepared);
   await corpus(fixture);
   await qualify(mobile, fixture);
   await qualify(prepared, fixture);
-  const { stageStoreSource } = await import(pathToFileURL(join(mobile, 'scripts/record-store-preparation.mjs')).href);
-  staged = stageStoreSource(repository, prepared);
-  assert.ok(isAbsolute(staged));
+  const { copyPreparedPublicInputs, stageStoreSource } = await import(pathToFileURL(join(mobile, 'scripts/record-store-preparation.mjs')).href);
+  const capturedPrepared = join(temporary, 'captured-application', 'mobile', 'prepared');
+  copyPreparedPublicInputs(prepared, capturedPrepared);
+  const staged = stageStoreSource(repository, capturedPrepared);
+  assert.equal(dirname(staged), capturedPrepared, 'The compatibility fixture must own its native stage.');
   command(staged, 'npm', ['ci', '--include=dev', '--ignore-scripts', '--no-audit', '--no-fund']);
   await qualify(staged, fixture);
 } finally {
-  if (staged) { await rm(staged, { recursive: true, force: true }); assert.equal(fs.existsSync(staged), false); }
-  await rm(fixture, { recursive: true, force: true });
-  assert.equal(fs.existsSync(fixture), false);
+  await rm(temporary, { recursive: true, force: true });
+  assert.equal(fs.existsSync(temporary), false);
 }
 process.stdout.write('glob_compatibility.cleanup.ok: native children joined; owned corpus and canonical stage removed\n');

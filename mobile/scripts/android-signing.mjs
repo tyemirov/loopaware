@@ -38,7 +38,7 @@ export function capturedAndroidSigningEnvironment(gateway, privateRepositoryRoot
 export async function androidSigningEnvironment(sourceRepositoryRoot, privateRepositoryRoot, environment, execute = executeSigningTool) {
   const keystore = await repositorySigningFile(privateRepositoryRoot, environment.LOOPAWARE_ANDROID_KEYSTORE, "LOOPAWARE_ANDROID_KEYSTORE");
   for (const name of ["LOOPAWARE_ANDROID_STORE_PASSWORD", "LOOPAWARE_ANDROID_KEY_ALIAS", "LOOPAWARE_ANDROID_KEY_PASSWORD"]) {
-    if (!environment[name]) throw new Error(`Signing requires ${name} in configs/.env.loopaware.`);
+    if (!environment[name]) throw new Error(`Signing requires ${name} in the manifest environment file.`);
   }
   const javaHome = environment.ANDROID_STUDIO_JAVA_HOME || environment.JAVA_HOME;
   if (!javaHome) throw new Error("Android release requires the JDK location in ANDROID_STUDIO_JAVA_HOME or JAVA_HOME.");

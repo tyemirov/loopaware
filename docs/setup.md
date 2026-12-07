@@ -187,7 +187,7 @@ YAML file. They are not a second runtime config source.
 Production uses the separate ignored `.mprlab/deploy/.env` input and the manifest's `environment.private_inputs` bindings.
 See [deployment](deployment.md) for the lifecycle input contract.
 
-Gateway resolves this selected file and caller values during manifest processing for each lifecycle phase.
+Gateway reads the production file once and uses its captured assignments throughout the lifecycle.
 `config-audit` validates real local env files when they are present. When they are absent, each production Compose service
 declares a tracked audit-only fixture under `tests/configs/` with `x-config-audit-env-file`. `.env.*.example` files are never
 loaded. Runtime requires the real local env files.

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
-const version = 'v9.1.0';
+const version = 'v9.3.27';
 const platform = 'linux-amd64';
 const repository = resolve(import.meta.dirname, '..');
 const required = (name) => {

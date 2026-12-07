@@ -17,6 +17,10 @@ try {
     const certificate = rootCertificates[0];
     writeFileSync(resolve(androidFixture, 'mobile/android-release-identity.json'), JSON.stringify({ uploadKey: { sha256: new X509Certificate(certificate).fingerprint256 } }));
     const environment = { LOOPAWARE_ANDROID_KEYSTORE: 'configs/signing/upload.jks', LOOPAWARE_ANDROID_STORE_PASSWORD: 'fixture', LOOPAWARE_ANDROID_KEY_ALIAS: 'upload', LOOPAWARE_ANDROID_KEY_PASSWORD: 'fixture', JAVA_HOME: '/fixture/jdk', GH_TOKEN: 'private fixture', APP_STORE_CONNECT_API_KEY_ID: 'private fixture' };
+    for (const name of ['LOOPAWARE_ANDROID_KEYSTORE', 'LOOPAWARE_ANDROID_STORE_PASSWORD']) {
+        await assert.rejects(androidSigningEnvironment(androidFixture, androidFixture, { ...environment, [name]: undefined }),
+            { message: `Signing requires ${name} in the manifest environment file.` });
+    }
     const result = await androidSigningEnvironment(androidFixture, androidFixture, environment, async (name, args, supplied) => {
         assert.equal(name, '/fixture/jdk/bin/keytool');
         assert.ok(args.includes('-storepass:env'));

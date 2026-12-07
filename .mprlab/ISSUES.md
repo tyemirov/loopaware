@@ -38,6 +38,19 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B188] (P2) {B187} Align LoopAware deployment guidance and checks with Gateway v9.3.27.
+  The runbooks still allowed caller overrides for manifest inputs and instructed operators to inspect retained pipeline state. The deployment test also failed on the installed release because it overrode Gateway's Ansible runner.
+  The current guidance uses the selected environment file, Gateway's retry and cleanup, and separate phase deadlines. Android signing diagnostics identify the manifest environment file. Mobile CI uses the published v9.3.27 package.
+  The installed planner accepted the CalVer manifest on clean `master` with zero changes. All 32 deployment policy cases passed with the installed runner, including conflicting caller values, independent phase budgets, and npm visibility. The mobile adapter, prepared input, and workflow checks passed.
+  Changed files include `docs/deployment.md`, `docs/development.md`, `docs/npm-publication.md`, `docs/setup.md`, `.mprlab/AGENTS.APPLE.md`, `.mprlab/AGENTS.DEPLOYMENT.md`, `.mprlab/MOBILE-CI.md`, `.mprlab/POLICY.REPOSITORY.md`, both copies of `android-signing.mjs` and `signing-inputs.mjs`, `scripts/setup-mobile-ci-gateway.mjs`, `tests/deployment/test_npm_visibility.py`, `tests/mobile/android-signing.mjs`, `tests/mobile/gateway-runtime-setup.mjs`, and this tracker.
+
+- [x] [B187] (P1) {B143} Keep the mobile build workspace inside the captured artifact.
+  Gateway v9.3.27 rejected mobile preparation because the adapter created its workspace outside the captured source.
+  The adapter now creates an owned child directory under the captured `mobile/prepared` source. Gateway captures that source outside Git metadata, so Metro can index the stage.
+  The bundle and dependency compatibility checks supply isolated prepared inputs and keep temporary source out of the tracked tree.
+  The adapter regression reproduced the mismatch. All 14 staging cases, both production JavaScript bundles, the dependency compatibility check, prepared input verification, and Gateway v9.3.27's source-selection test passed.
+  Changed files include both copies of `record-store-preparation.mjs`, `tests/mobile/store-source.mjs`, `tests/mobile/store-bundles.mjs`, `mobile/scripts/glob-compatibility.test.mjs`, and this tracker.
+
 - [x] [B186] (P2) Select CalVer for the LoopAware application release.
   The selected manifest requested SemVer even though the application release policy requires CalVer.
   The manifest now selects CalVer. The configuration audit and all 30 pinned Gateway manifest and npm policy cases passed.
