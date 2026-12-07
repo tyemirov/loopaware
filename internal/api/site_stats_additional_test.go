@@ -227,7 +227,7 @@ func TestSiteHandlersRecentVisitsDefaultsLimit(testingT *testing.T) {
 	require.NoError(testingT, database.Create(&firstVisit).Error)
 	require.NoError(testingT, database.Create(&secondVisit).Error)
 
-	handlers := &SiteHandlers{database: database}
+	handlers := NewSiteHandlers(database, nil, "", nil, nil, nil)
 	entries, err := handlers.recentVisits(context.Background(), siteID, 0, time.Time{})
 	require.NoError(testingT, err)
 	require.NotEmpty(testingT, entries)
@@ -236,7 +236,7 @@ func TestSiteHandlersRecentVisitsDefaultsLimit(testingT *testing.T) {
 
 func TestSiteHandlersRecentVisitsSkipsBlankSite(testingT *testing.T) {
 	database := openSiteStatsDatabase(testingT)
-	handlers := &SiteHandlers{database: database}
+	handlers := NewSiteHandlers(database, nil, "", nil, nil, nil)
 	entries, err := handlers.recentVisits(context.Background(), "   ", 1, time.Time{})
 	require.NoError(testingT, err)
 	require.Nil(testingT, entries)
@@ -1121,21 +1121,24 @@ func TestLocationDistributionHelperFunctions(testingT *testing.T) {
 	require.Equal(testingT, "GB", normalizeLocaleRegion("en_GB"))
 	require.Empty(testingT, normalizeLocaleRegion("en"))
 
-	timezoneLocation := inferVisitLocation(visitLocationSignals{Timezone: "America/New_York", Locale: "en-US"})
+	timezoneLocation, err := inferVisitLocation(visitLocationSignals{Timezone: "America/New_York", Locale: "en-US"}, nil)
+	require.NoError(testingT, err)
 	require.Equal(testingT, "New York", timezoneLocation.Label)
 	require.Equal(testingT, locationSourceTimezone, timezoneLocation.Source)
 	require.Equal(testingT, "America/New_York", timezoneLocation.Signal)
 	require.Equal(testingT, "US", timezoneLocation.Country)
 	require.Equal(testingT, locationConfidenceTimezoneAgree, timezoneLocation.Confidence)
 
-	localeLocation := inferVisitLocation(visitLocationSignals{Locale: "en-US"})
+	localeLocation, err := inferVisitLocation(visitLocationSignals{Locale: "en-US"}, nil)
+	require.NoError(testingT, err)
 	require.Equal(testingT, "United States", localeLocation.Label)
 	require.Equal(testingT, locationSourceLocale, localeLocation.Source)
 	require.Equal(testingT, "US", localeLocation.Signal)
 	require.Equal(testingT, "US", localeLocation.Country)
 	require.Equal(testingT, locationConfidenceLocale, localeLocation.Confidence)
 
-	networkLocation := inferVisitLocation(visitLocationSignals{IP: "127.0.0.1"})
+	networkLocation, err := inferVisitLocation(visitLocationSignals{IP: "127.0.0.1"}, nil)
+	require.NoError(testingT, err)
 	require.Equal(testingT, "Local network", networkLocation.Label)
 	require.Equal(testingT, locationSourceNetwork, networkLocation.Source)
 	require.Equal(testingT, locationNetworkLocalSignal, networkLocation.Signal)

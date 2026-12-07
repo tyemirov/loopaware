@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/model"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/storage"
@@ -1653,23 +1654,22 @@ func (handlers *SiteHandlers) recentVisits(ctx context.Context, siteID string, l
 		limit = 5
 	}
 	var visits []model.SiteVisit
-	query := handlers.database.
-		WithContext(ctx).
-		Where("site_id = ? AND is_bot = ?", siteID, false).
-		Order("occurred_at desc")
-	if !startTime.IsZero() {
-		query = query.Where("occurred_at >= ?", startTime)
-	}
+	query := detailedSiteVisits(ctx, handlers.database, siteID, startTime).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "occurred_at"}, Desc: true})
 	if err := query.Limit(limit).Find(&visits).Error; err != nil {
 		return nil, err
 	}
 	entries := make([]VisitLogEntry, 0, len(visits))
 	for _, visit := range visits {
+		location, err := handlers.statsProvider.ResolveVisitLocation(visit)
+		if err != nil {
+			return nil, fmt.Errorf("resolve recent visit location for site %s: %w", siteID, err)
+		}
 		entries = append(entries, VisitLogEntry{
 			URL:        visit.URL,
 			Path:       visit.Path,
 			IP:         visit.IP,
-			Country:    classifyVisitCountry(visit.IP),
+			Country:    visitCountry(location, visit.IP),
 			Browser:    classifyVisitBrowser(visit.UserAgent),
 			UserAgent:  visit.UserAgent,
 			Referrer:   visit.Referrer,
@@ -1678,6 +1678,13 @@ func (handlers *SiteHandlers) recentVisits(ctx context.Context, siteID string, l
 		})
 	}
 	return entries, nil
+}
+
+func visitCountry(location LocationDistributionStat, ipAddress string) string {
+	if location.IsIPGeolocation() || (location.Source == locationSourceEdgeGeo && location.Country != "") {
+		return location.Country
+	}
+	return classifyVisitCountry(ipAddress)
 }
 
 func classifyVisitBrowser(userAgent string) string {
@@ -1807,16 +1814,21 @@ func (handlers *SiteHandlers) ExportTraffic(context *gin.Context) {
 	}
 
 	var visits []model.SiteVisit
-	query := handlers.database.
-		WithContext(context.Request.Context()).
-		Where("site_id = ? AND is_bot = ?", site.ID, false).
-		Order("occurred_at desc")
-	if startTime := interval.StartTime(); !startTime.IsZero() {
-		query = query.Where("occurred_at >= ?", startTime)
-	}
+	query := detailedSiteVisits(context.Request.Context(), handlers.database, site.ID, interval.StartTime()).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "occurred_at"}, Desc: true})
 	if err := query.Find(&visits).Error; err != nil {
 		context.JSON(http.StatusInternalServerError, gin.H{jsonKeyError: errorValueQueryFailed})
 		return
+	}
+	locations := make([]LocationDistributionStat, len(visits))
+	for index, visit := range visits {
+		location, err := handlers.statsProvider.ResolveVisitLocation(visit)
+		if err != nil {
+			handlers.logger.Error("traffic_export_location_failed", zap.String("site_id", site.ID), zap.Error(err))
+			context.JSON(http.StatusInternalServerError, gin.H{jsonKeyError: errorValueQueryFailed})
+			return
+		}
+		locations[index] = location
 	}
 
 	context.Header("Content-Type", "text/csv")
@@ -1824,18 +1836,12 @@ func (handlers *SiteHandlers) ExportTraffic(context *gin.Context) {
 
 	csvWriter := csv.NewWriter(context.Writer)
 	_ = csvWriter.Write([]string{"occurred_at", "url", "path", "page_title", "visitor_id", "referrer", "ip", "country", "browser", "user_agent", "screen_resolution", "viewport", "timezone_signal", "locale_signal", "edge_geo_source", "edge_geo_country", "edge_geo_region", "edge_geo_city", "edge_geo_latitude", "edge_geo_longitude", "inferred_location", "location_country", "location_region", "location_city", "location_source", "location_signal", "location_confidence"})
-	for _, visit := range visits {
-		location := inferVisitLocation(visitLocationSignals{
-			Timezone:     visit.Timezone,
-			Locale:       visit.Locale,
-			IP:           visit.IP,
-			GeoSource:    visit.GeoSource,
-			GeoCountry:   visit.GeoCountry,
-			GeoRegion:    visit.GeoRegion,
-			GeoCity:      visit.GeoCity,
-			GeoLatitude:  visit.GeoLatitude,
-			GeoLongitude: visit.GeoLongitude,
-		})
+	for index, visit := range visits {
+		location := locations[index]
+		confidence := ""
+		if !location.IsIPGeolocation() {
+			confidence = strconv.Itoa(location.Confidence)
+		}
 		record := []string{
 			visit.OccurredAt.UTC().Format(time.RFC3339),
 			sanitizeCSVCell(visit.URL),
@@ -1844,7 +1850,7 @@ func (handlers *SiteHandlers) ExportTraffic(context *gin.Context) {
 			sanitizeCSVCell(visit.VisitorID),
 			sanitizeCSVCell(visit.Referrer),
 			sanitizeCSVCell(visit.IP),
-			sanitizeCSVCell(classifyVisitCountry(visit.IP)),
+			sanitizeCSVCell(visitCountry(location, visit.IP)),
 			sanitizeCSVCell(classifyVisitBrowser(visit.UserAgent)),
 			sanitizeCSVCell(visit.UserAgent),
 			sanitizeCSVCell(visit.ScreenResolution),
@@ -1863,7 +1869,7 @@ func (handlers *SiteHandlers) ExportTraffic(context *gin.Context) {
 			sanitizeCSVCell(location.City),
 			sanitizeCSVCell(location.Source),
 			sanitizeCSVCell(location.Signal),
-			strconv.Itoa(location.Confidence),
+			confidence,
 		}
 		_ = csvWriter.Write(record)
 	}
