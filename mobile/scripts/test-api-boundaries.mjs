@@ -122,7 +122,10 @@ const basePayloads = {
     top_resolutions: null,
     top_viewports: null,
   },
-  "/api/sites/site-1/visits/locations": { site_id: site.id, interval: "30days", limit: 10, locations: null },
+  "/api/sites/site-1/visits/locations": {
+    site_id: site.id, interval: "30days", limit: 10,
+    locations: [], country_totals: [], edge_points: [], uses_ip_geolocation: false,
+  },
   "/api/sites/site-1/sentry/issues": { site_id: site.id, issues: null },
   "/api/sites/site-1/mobile-apps": { site_id: site.id, mobile_apps: null },
   "/api/sites/site-1/team": { site_id: site.id, team_members: null },
@@ -166,7 +169,7 @@ assert.deepEqual(dashboard.attribution.campaigns, []);
 assert.deepEqual(dashboard.devices.device_types, []);
 assert.deepEqual(dashboard.devices.top_resolutions, []);
 assert.deepEqual(dashboard.devices.top_viewports, []);
-assert.deepEqual(dashboard.locations.locations, []);
+assert.deepEqual(dashboard.locations, basePayloads["/api/sites/site-1/visits/locations"]);
 assert.deepEqual(dashboard.sentryIssues, []);
 assert.deepEqual(dashboard.mobileApps, []);
 assert.deepEqual(dashboard.teamMembers, []);
@@ -337,7 +340,7 @@ for (const [mime, size] of [["text/html", 4], ["image/png", 0], ["image/png", 12
   await Promise.all(pending);
 }
 
-const validLocation = { label: "London", source: "timezone", signal: "Europe/London", country: "GB", region: "", city: "", latitude: 51.5, longitude: 0, confidence: 60, visit_count: 5, unique_visitor_count: 2 };
+const validLocation = { label: "London", source: "timezone", signal: "Europe/London", country: "GB", region: "", city: "", latitude: 51.5, longitude: 0, confidence: 60, visit_count: 5, unique_visitor_count: 2, source_counts: [{ source: "timezone", visit_count: 5 }] };
 for (const [endpoint, field] of [["stats", "top_pages"], ["attribution", "sources"], ["attribution", "mediums"], ["attribution", "campaigns"], ["devices", "device_types"], ["devices", "top_resolutions"], ["devices", "top_viewports"], ["locations", "locations"]]) {
   for (const unique of [undefined, null, "2", -1, 0.5]) {
     const endpointPath = `/api/sites/${site.id}/visits/${endpoint}`;
@@ -353,12 +356,25 @@ for (const [endpoint, field] of [["stats", "top_pages"], ["attribution", "source
   assert.equal(/** @type {Array<{unique_visitor_count:number}>} */ (Reflect.get(container, field))[0].unique_visitor_count, 0);
 }
 
-for (const change of [{latitude: null}, {latitude: "51"}, {latitude: 91}, {latitude: -91}, {longitude: 181}, {longitude: -181}, {longitude: null}, {label: null}, {source: null}, {source: 7}, {signal: null}, {country: null}, {region: null}, {city: null}, {confidence: null}, {confidence: "60"}, {confidence: -1}, {confidence: 101}]) {
-  const location = {...validLocation, ...change};
-  const client = new LoopAwareApiClient(runtimeConfig(), createFetcher({...basePayloads,
-    "/api/sites/site-1/visits/locations": {locations: [location]},
-  }));
-  await assert.rejects(client.siteDashboard(site, "7days"), /invalid location/);
+const locationPath = "/api/sites/site-1/visits/locations";
+const londonCountry = { country: "GB", label: "United Kingdom", visit_count: 5, unique_visitor_count: 2 };
+const londonEdgePoint = { ...validLocation, source: "edge_geo", confidence: 95, source_counts: [{ source: "edge_geo", visit_count: 5 }] };
+const sharedLocationReport = JSON.parse(fs.readFileSync(path.join(mobileRoot, "..", "tests", "fixtures", "location-rollup.json"), "utf8"));
+const validLocationReport = { ...basePayloads[locationPath], ...sharedLocationReport };
+const locationClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: validLocationReport }));
+assert.deepEqual((await locationClient.siteDashboard(site, "30days")).locations, validLocationReport);
+
+for (const invalidReport of [null, { locations: null }, { country_totals: null }, { country_totals: undefined }, { edge_points: null }, { edge_points: {} },
+  { uses_ip_geolocation: undefined }, { uses_ip_geolocation: "false" },
+  { country_totals: [{ ...londonCountry, country: "GBR" }] }, { country_totals: [{ ...londonCountry, label: "" }] },
+  { country_totals: [{ ...londonCountry, unique_visitor_count: -1 }] },
+  { edge_points: [validLocation] }, { edge_points: [{ ...londonEdgePoint, latitude: 91 }] },
+  ...[{ latitude: null }, { latitude: "51" }, { latitude: 91 }, { latitude: -91 }, { longitude: 181 }, { longitude: -181 }, { longitude: null }, { label: null }, { source: null }, { source: 7 }, { source: "session" }, { signal: null }, { country: null }, { region: null }, { city: null }, { confidence: null }, { confidence: "60" }, { confidence: -1 }, { confidence: 101 }, { source_counts: undefined }, { source_counts: null }, { source_counts: [{}] }, { source_counts: [{ source: "mixed_geo", visit_count: 5 }] }, { source_counts: [{ source: "timezone", visit_count: -1 }] }]
+    .map(change => ({ locations: [{ ...validLocation, ...change }] })),
+]) {
+  const payload = invalidReport === null ? null : { ...validLocationReport, ...invalidReport };
+  const client = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: payload }));
+  await assert.rejects(client.siteDashboard(site, "30days"), /[Ii]nvalid (location|traffic)|[Rr]ead .*expected a nonnegative integer count/);
 }
 
 console.log("mobile api boundary checks passed");

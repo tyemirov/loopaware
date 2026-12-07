@@ -27,11 +27,33 @@ const trendPoints = [
   { date: "2026-10-21", page_views: 7, unique_visitors: 5 },
   { date: "2026-10-22", page_views: 0, unique_visitors: 0 },
 ];
+/** @typedef {import("../src/types").LocationRow} LocationRow */
+/** @typedef {import("../src/types").LocationPoint} LocationPoint */
+/** @typedef {Partial<Omit<import("../src/types").LocationDistribution, "site_id" | "interval">>} LocationReportFixture */
+
+/** @param {Pick<LocationPoint, "label" | "country" | "region" | "latitude" | "longitude" | "visit_count" | "unique_visitor_count">} values @returns {LocationPoint} */
+function edgePoint(values) {
+  return { ...values, source: "edge_geo", signal: "cloudflare", city: values.label, confidence: 95,
+    source_counts: [{ source: "edge_geo", visit_count: values.visit_count }] };
+}
+
+/** @param {Pick<LocationRow, "label" | "country" | "region" | "visit_count" | "unique_visitor_count"> & Partial<Pick<LocationRow, "signal" | "latitude" | "longitude">> & { source: LocationRow["source_counts"][number]["source"] }} values @returns {LocationRow} */
+function locationRow(values) {
+  return { signal: "", city: "", latitude: 0, longitude: 0, confidence: 0, ...values,
+    source_counts: [{ source: values.source, visit_count: values.visit_count }] };
+}
+
+/** @param {LocationPoint} point @param {string} label @returns {LocationRow} */
+function regionForPoint(point, label) {
+  return { ...point, label, city: "", latitude: 0, longitude: 0, confidence: 0 };
+}
+
 const locationPoints = [
-  { label: 'Los Angeles', source: 'timezone', signal: 'America/Los_Angeles', country: 'US', region: '', city: '', latitude: 34.0522, longitude: -118.2437, confidence: 60, visit_count: 12, unique_visitor_count: 8 },
-  { label: 'London & <West>', source: 'timezone', signal: 'Europe/London', country: 'GB', region: '', city: '', latitude: 51.5072, longitude: -0.1276, confidence: 60, visit_count: 20, unique_visitor_count: 2 },
-  { label: '12345678901234🌍long', source: 'timezone', signal: 'Asia/Tokyo', country: 'JP', region: '', city: '', latitude: 35.68, longitude: 139.65, confidence: 20, visit_count: 4, unique_visitor_count: 1 },
+  edgePoint({ label: "Los Angeles", country: "US", region: "California", latitude: 34.0522, longitude: -118.2437, visit_count: 12, unique_visitor_count: 8 }),
+  edgePoint({ label: "London & <West>", country: "GB", region: "England", latitude: 51.5072, longitude: -0.1276, visit_count: 20, unique_visitor_count: 2 }),
+  edgePoint({ label: "12345678901234🌍long", country: "JP", region: "Tokyo", latitude: 35.68, longitude: 139.65, visit_count: 4, unique_visitor_count: 1 }),
 ];
+const sharedLocationReport = JSON.parse(readFileSync(resolve(mobileRoot, "..", "tests", "fixtures", "location-rollup.json"), "utf8"));
 
 // FileReader is a native I/O boundary. Keep the real API requests and image state under test.
 class ProtocolFileReader {
@@ -55,95 +77,162 @@ class ProtocolFileReader {
   abort() { this.aborted = true; }
 }
 
-await scenario("mobile Locations ranks rows and shows inline details from map or row selection", {
-  initialSession: true, trafficProfile: "detailed", locations: [
-    { label: "Moscow", source: "timezone", signal: "timezone", city: "", region: "", country: "RU", latitude: 55.75, longitude: 37.62, confidence: 40, visit_count: 3, unique_visitor_count: 3 },
-    { ...locationPoints[0], label: "Los Angeles", visit_count: 37, unique_visitor_count: 23 },
-    { ...locationPoints[1], label: "London", visit_count: 8, unique_visitor_count: 3 },
-    { label: "UTC", source: "timezone", signal: "timezone", city: "", region: "", country: "", latitude: 0, longitude: 0, confidence: 10, visit_count: 16, unique_visitor_count: 16 },
-  ],
+await scenario("mobile Locations uses all country counts and selects the trusted point within a merged region", {
+  initialSession: true, trafficProfile: "detailed", locationReport: { limit: 1, ...sharedLocationReport },
+}, async app => {
+  await app.press("Traffic");
+  const map = app.locationMap();
+  assert(map, "The complete country and point totals should render a map");
+  assert.match(map.svg, /data-location-country="US" data-visit-count="5" data-unique-visitor-count="2"/);
+  assert.match(map.svg, /data-location-country="CA" data-visit-count="1" data-unique-visitor-count="1"/);
+  assert.equal(app.mapMarkerSizes().length, 2);
+  assert.match(app.text(), /California, United States\s+2 edge views · 2 IP-estimated views\s+2\s+4/);
+  assert.match(app.text(), /United States\s+2\s+5/);
+  assert.match(app.text(), /Canada\s+1\s+1/);
+  await app.press("Show San Francisco, California on map");
+  assert(app.selected("Show San Francisco, California on map"));
+  assert(app.expanded("Select California, United States location"));
+  assert.equal(app.selected("Show Los Angeles, California on map"), false);
+});
+
+const moscowPoint = edgePoint({ label: "Moscow", country: "RU", region: "Moscow", latitude: 55.75, longitude: 37.62, visit_count: 3, unique_visitor_count: 3 });
+const losAngelesPoint = edgePoint({ ...locationPoints[0], visit_count: 37, unique_visitor_count: 23 });
+const londonPoint = edgePoint({ ...locationPoints[1], label: "London", visit_count: 8, unique_visitor_count: 3 });
+await scenario("mobile Locations ranks regional rows and expands details from map or row selection", {
+  initialSession: true, trafficProfile: "detailed", locationReport: {
+    locations: [
+      regionForPoint(moscowPoint, "Moscow, Russia"),
+      regionForPoint(losAngelesPoint, "California, United States"),
+      regionForPoint(londonPoint, "England, United Kingdom"),
+      locationRow({ label: "Unknown location", source: "unknown", signal: "timezone_unknown", region: "", country: "", visit_count: 16, unique_visitor_count: 16 }),
+    ],
+    edge_points: [moscowPoint, losAngelesPoint, londonPoint],
+  },
 }, async app => {
   await app.press("Traffic");
   assert(app.locationMap()?.uri.startsWith("data:image/svg+xml;base64,"));
   assert(app.buttonLabels().includes("Show Los Angeles on map"));
   assert(app.buttonLabels().includes("Show Moscow on map"));
-  assert(!app.buttonLabels().includes("Show UTC on map"));
-  assert.match(app.text(), /Location\s+Unique visitors\s+Page views\s+Los Angeles\s+23\s+37\s+London\s+3\s+8\s+Moscow\s+3\s+3\s+Unknown location\s+16\s+16/);
+  assert(!app.buttonLabels().includes("Show Unknown location on map"));
+  assert.match(app.text(), /Location\s+Unique visitors\s+Page views\s+California, United States\s+37 edge views\s+23\s+37\s+England, United Kingdom\s+8 edge views\s+3\s+8\s+Moscow, Russia\s+3 edge views\s+3\s+3\s+Unknown location\s+16\s+16/);
   assert.doesNotMatch(app.locationMap()?.svg ?? "", /traffic-map__bubble-label/);
-  assert.doesNotMatch(app.text(), /location confidence/);
+  assert.doesNotMatch(app.text(), /edge confidence/);
 
   await app.press("Show Moscow on map");
-  assert(app.selected("Select Moscow location"));
-  assert.match(app.buttonText("Select Moscow location"), /Moscow 3 3 Estimated from time zone · 40% location confidence/);
+  assert(app.selected("Select Moscow, Russia location"));
+  assert.match(app.buttonText("Select Moscow, Russia location"), /Moscow, Russia 3 edge views 3 3 Moscow · edge confidence 95/);
   assert.match(app.locationMap()?.svg ?? "", /class="traffic-map__bubble-label"[^>]*>Moscow<\/text>/);
 
-  await app.press("Select London location");
+  await app.press("Select England, United Kingdom location");
   assert(app.selected("Show London on map"));
   assert.equal(app.selected("Show Moscow on map"), false);
-  assert.doesNotMatch(app.buttonText("Select Moscow location"), /confidence/);
-  assert.match(app.buttonText("Select London location"), /London 3 8 Estimated from time zone · 60% location confidence/);
+  assert.doesNotMatch(app.buttonText("Select Moscow, Russia location"), /confidence/);
+  assert.match(app.buttonText("Select England, United Kingdom location"), /England, United Kingdom 8 edge views 3 8 London · edge confidence 95/);
   assert.equal((app.locationMap()?.svg.match(/class="traffic-map__bubble-label"/g) ?? []).length, 1);
 
   await app.press("Select Unknown location");
-  assert.match(app.buttonText("Select Unknown location"), /Unknown location 16 16 Time zone has no map location/);
+  assert.match(app.buttonText("Select Unknown location"), /Unknown location 16 16 Unrecognized browser time zone/);
   assert.doesNotMatch(app.locationMap()?.svg ?? "", /traffic-map__bubble-label/);
   await app.press("Select Unknown location");
   assert.equal(app.expanded("Select Unknown location"), false);
-  assert.doesNotMatch(app.buttonText("Select Unknown location"), /Time zone/);
+  assert.doesNotMatch(app.buttonText("Select Unknown location"), /time zone/);
 });
 
-for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`country and browser language counts stay outside the map on ${platform}`, {
-  initialSession: true, trafficProfile: "detailed", platform, locations: [
-    locationPoints[0],
-    { ...locationPoints[0], label: "Edge coordinates", source: "edge_geo", signal: "edge:US:coordinates", confidence: 88 },
-    { ...locationPoints[0], label: "San Francisco", source: "edge_geo", signal: "edge:US:CA:SF", city: "San Francisco", confidence: 95 },
-    { ...locationPoints[0], label: "United States", source: "locale", signal: "US", confidence: 35 },
-    { ...locationPoints[0], label: "United States", source: "edge_geo", signal: "edge:US", confidence: 84 },
-    { ...locationPoints[0], label: "San Francisco, California", source: "edge_geo", signal: "edge:US:CA:SF:no-coordinates", city: "San Francisco", region: "California", confidence: 84 },
-  ],
+const browserLanguage = locationRow({ label: "United States", source: "locale", signal: "US", country: "US", region: "", visit_count: 12, unique_visitor_count: 8 });
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`trusted country totals and points are geographic and context stays in the list on ${platform}`, {
+  initialSession: true, trafficProfile: "detailed", platform, locationReport: {
+    locations: [
+      browserLanguage,
+      locationRow({ label: "London", source: "timezone", signal: "Europe/London", country: "GB", region: "", latitude: 51.5, longitude: -0.1, visit_count: 3, unique_visitor_count: 2 }),
+      locationRow({ label: "United States", source: "edge_geo", country: "US", region: "", visit_count: 12, unique_visitor_count: 8 }),
+      regionForPoint(locationPoints[0], "California, United States"),
+      locationRow({ label: "New York, United States", source: "edge_geo", country: "US", region: "New York", latitude: 40.7, longitude: -74, visit_count: 12, unique_visitor_count: 8 }),
+    ],
+    country_totals: [{ label: "United States", country: "US", visit_count: 36, unique_visitor_count: 8 }],
+    edge_points: [locationPoints[0], edgePoint({ label: "Edge coordinates", country: "", region: "", latitude: 35, longitude: -130, visit_count: 2, unique_visitor_count: 1 })],
+  },
 }, async app => {
   await app.press("Traffic");
   assert(!app.buttonLabels().includes("Show United States on map"));
   assert(app.buttonLabels().includes("Select United States location, browser language region"));
-  assert.doesNotMatch(app.locationMap()?.svg ?? "", /United States/);
+  assert.match(app.locationMap()?.svg ?? "", /data-location-country="US" data-visit-count="36" data-unique-visitor-count="8"/);
+  assert.doesNotMatch(app.locationMap()?.svg ?? "", /data-location-country="GB"|<title>London|<title>New York/);
   assert.match(app.text(), /United States\s+Browser language region\s+8\s+12/);
-  assert.match(app.text(), /United States\s+Country only\s+8\s+12/);
-  assert.match(app.text(), /San Francisco, California\s+Coordinates unavailable\s+8\s+12/);
+  assert.match(app.text(), /Europe\/London\s+Browser time zone\s+2\s+3/);
+  assert.match(app.text(), /New York, United States\s+12 edge views\s+8\s+12/);
   assert(app.buttonLabels().includes("Show Los Angeles on map"));
   assert(app.buttonLabels().includes("Show Edge coordinates on map"));
-  assert(app.buttonLabels().includes("Show San Francisco on map"));
+  assert(!app.buttonLabels().includes("Show London on map"));
+  assert(!app.buttonLabels().includes("IP geolocation by DB-IP"));
+  await app.press("Select Europe/London location, browser time zone");
+  assert.match(app.text(), /Reported by the visitor’s browser/);
 });
 
 await scenario("browser language alone has counts without a map", {
-  initialSession: true, trafficProfile: "detailed", locations: [
-    { ...locationPoints[0], label: "United States", source: "locale", signal: "US", confidence: 35 },
-  ],
+  initialSession: true, trafficProfile: "detailed", locationReport: { locations: [browserLanguage] },
 }, async app => {
   await app.press("Traffic");
   assert.equal(app.locationMap(), null);
   assert.match(app.text(), /United States\s+Browser language region\s+8\s+12/);
 });
 
-for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`IP estimates list countries and regions on ${platform}`, {
-  initialSession: true, trafficProfile: "detailed", platform, locations: [
-    { ...locationPoints[0], label: "California, United States", source: "ip_geo", signal: "https://db-ip.com", country: "US", region: "California", latitude: 0, longitude: 0, confidence: 0 },
-    { ...locationPoints[0], label: "Japan", source: "ip_geo", signal: "https://db-ip.com", country: "JP", region: "", latitude: 0, longitude: 0, confidence: 0 },
-  ],
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`IP-only totals shade countries by page views and list estimates on ${platform}`, {
+  initialSession: true, trafficProfile: "detailed", platform, locationReport: {
+    locations: [
+      locationRow({ label: "California, United States", source: "ip_geo", signal: "https://db-ip.com", country: "US", region: "California", visit_count: 12, unique_visitor_count: 3 }),
+      locationRow({ label: "Japan", source: "ip_geo", signal: "https://db-ip.com", country: "JP", region: "", visit_count: 3, unique_visitor_count: 3 }),
+    ],
+    country_totals: [
+      { label: "United States", country: "US", visit_count: 12, unique_visitor_count: 3 },
+      { label: "Japan", country: "JP", visit_count: 3, unique_visitor_count: 3 },
+    ],
+    uses_ip_geolocation: true,
+  },
+}, async app => {
+  await app.press("Traffic");
+  const map = app.locationMap();
+  assert(map);
+  assert.match(map.svg, /data-location-country="US" data-visit-count="12" data-unique-visitor-count="3"[^>]*fill-opacity="0.90"/);
+  assert.match(map.svg, /data-location-country="JP" data-visit-count="3" data-unique-visitor-count="3"[^>]*fill-opacity="0.59"/);
+  assert.equal(app.mapMarkerSizes().length, 0);
+  assert.match(app.text(), /California, United States\s+12 IP-estimated views\s+3\s+12/);
+  assert.match(app.text(), /Japan\s+3 IP-estimated views\s+3\s+3/);
+  await app.press("Select California, United States location");
+  assert.match(app.text(), /Region estimated from public IP/);
+  assert.doesNotMatch(app.text(), /edge confidence/);
+});
+
+await scenario("country counts without an atlas outline and attribution survive the regional limit", {
+  initialSession: true, trafficProfile: "detailed", locationReport: {
+    limit: 1,
+    locations: [browserLanguage],
+    country_totals: [{ label: "Gibraltar", country: "GI", visit_count: 4, unique_visitor_count: 3 }],
+    uses_ip_geolocation: true,
+  },
 }, async app => {
   await app.press("Traffic");
   assert.equal(app.locationMap(), null);
-  assert.match(app.text(), /California, United States\s+IP estimate · DB-IP\s+8\s+12/);
-  assert.match(app.text(), /Japan\s+IP estimate · DB-IP\s+8\s+12/);
-  await app.press("Select California, United States location, ip estimate · db-ip");
-  assert.match(app.text(), /Region inferred from public IP/);
-  assert.doesNotMatch(app.text(), /location confidence/);
+  assert.match(app.text(), /Country totals\s+Unique visitors\s+Page views\s+Gibraltar\s+3\s+4/);
+  assert(app.accessibleLabels().includes("Gibraltar. 3 unique visitors, 4 page views"));
+  assert.deepEqual(app.linkStyle("IP geolocation by DB-IP"), { fontSize: 10, minHeight: 44 });
+  await app.press("IP geolocation by DB-IP");
+  assert.deepEqual(app.openedURLs, ["https://db-ip.com"]);
 });
 
-const responsiveLocations = [
-  { label: "Los Angeles", source: "edge_geo", signal: "city", city: "Los Angeles", region: "California", country: "US", latitude: 34.05, longitude: -118.24, confidence: 100, visit_count: 37, unique_visitor_count: 23 },
-  { label: "San Francisco", source: "edge_geo", signal: "city", city: "San Francisco", region: "California", country: "US", latitude: 37.77, longitude: -122.42, confidence: 100, visit_count: 12, unique_visitor_count: 8 },
-  { label: "New York", source: "edge_geo", signal: "city", city: "New York", region: "New York", country: "US", latitude: 40.71, longitude: -74.01, confidence: 100, visit_count: 7, unique_visitor_count: 5 },
-];
+const newYorkPoint = edgePoint({ label: "New York", country: "US", region: "New York", latitude: 40.71, longitude: -74.01, visit_count: 7, unique_visitor_count: 5 });
+/** @type {LocationReportFixture} */
+const responsiveReport = {
+  locations: [
+    locationRow({ label: "California, United States", source: "edge_geo", country: "US", region: "California", visit_count: 49, unique_visitor_count: 27 }),
+    regionForPoint(newYorkPoint, "New York, United States"),
+  ],
+  edge_points: [
+    losAngelesPoint,
+    edgePoint({ label: "San Francisco", country: "US", region: "California", latitude: 37.77, longitude: -122.42, visit_count: 12, unique_visitor_count: 8 }),
+    newYorkPoint,
+  ],
+  country_totals: [{ label: "United States", country: "US", visit_count: 56, unique_visitor_count: 30 }],
+};
 /** @type {Array<[string, {width:number,height:number,scale:number,fontScale:number}, number, number]>} */
 const responsiveViewports = [
   ["narrow iPhone", {width:320,height:568,scale:2,fontScale:1}, 258, 258],
@@ -152,43 +241,44 @@ const responsiveViewports = [
   ["tablet landscape", {width:1194,height:834,scale:2,fontScale:1}, 1132, 720],
 ];
 for (const [name, viewport, contentWidth, expectedWidth] of responsiveViewports) await scenario(`location map adapts to ${name}`, {
-  initialSession: true, trafficProfile: "detailed", locations: responsiveLocations,
+  initialSession: true, trafficProfile: "detailed", locationReport: responsiveReport,
   platform: name.includes("Android") ? "android" : "ios", fontScale: viewport.fontScale,
 }, async app => {
   await app.press("Traffic");
   await app.layoutMap(contentWidth);
   assert.deepEqual(app.mapGeometry(), {width: expectedWidth, aspectRatio: 2.4, centered: true});
   assert.deepEqual(app.mapMarkerSizes(), [44, 44, 44]);
-  assert(app.buttonLabels().includes("Select San Francisco location"));
-  await app.press("Select San Francisco location");
-  assert.match(app.text(), /San Francisco\s+8\s+12\s+Edge geolocation · 100% location confidence/);
-  assert(app.selected("Show San Francisco on map"));
+  assert(app.buttonLabels().includes("Select California, United States location"));
+  await app.press("Select California, United States location");
+  assert.match(app.text(), /California, United States\s+49 edge views\s+27\s+49\s+Los Angeles · edge confidence 95/);
+  assert(app.selected("Show Los Angeles on map"));
   await app.press("Show New York on map");
-  assert(app.selected("Select New York location"));
-  assert.match(app.text(), /New York\s+5\s+7\s+Edge geolocation · 100% location confidence/);
+  assert(app.selected("Select New York, United States location"));
+  assert.match(app.text(), /New York, United States\s+7 edge views\s+5\s+7\s+New York · edge confidence 95/);
 });
 await scenario("a tap on overlapping map targets selects the nearest bubble", {
-  initialSession: true, trafficProfile: "detailed", locations: responsiveLocations,
+  initialSession: true, trafficProfile: "detailed", locationReport: responsiveReport,
 }, async app => {
   await app.press("Traffic");
   await app.layoutMap(258);
   // Los Angeles is about 2.5 points right and 2.2 points below San Francisco at this scale.
   await app.press("Show San Francisco on map", "idle", { locationX: 24.5, locationY: 24.2 });
-  assert(app.selected("Select Los Angeles location"));
-  assert.match(app.buttonText("Select Los Angeles location"), /Edge geolocation · 100% location confidence/);
+  assert(app.selected("Show Los Angeles on map"));
+  assert(app.selected("Select California, United States location"));
+  assert.match(app.buttonText("Select California, United States location"), /Los Angeles · edge confidence 95/);
 });
 await scenario("location map preserves selection across tablet rotation", {
-  initialSession: true, trafficProfile: "detailed", locations: responsiveLocations,
+  initialSession: true, trafficProfile: "detailed", locationReport: responsiveReport,
 }, async app => {
   await app.press("Traffic");
   await app.layoutMap(706);
-  await app.press("Select New York location");
+  await app.press("Select New York, United States location");
   await app.layoutMap(1132);
   assert.deepEqual(app.mapGeometry(), {width:720,aspectRatio:2.4,centered:true});
-  assert(app.selected("Select New York location"));
+  assert(app.selected("Select New York, United States location"));
   await app.layoutMap(706);
   assert.deepEqual(app.mapGeometry(), {width:706,aspectRatio:2.4,centered:true});
-  assert.match(app.text(), /New York\s+5\s+7\s+Edge geolocation · 100% location confidence/);
+  assert.match(app.text(), /New York, United States\s+7 edge views\s+5\s+7\s+New York · edge confidence 95/);
 });
 
 await scenario("invalid location metadata shows an API error without rendering the map", {
@@ -199,7 +289,15 @@ await scenario("invalid location metadata shows an API error without rendering t
 });
 
 for (const platform of /** @type {const} */ (['ios', 'android'])) await scenario(`location world map renders unique visitors and follows themes on ${platform}`, {
-  initialSession: true, trafficProfile: 'detailed', platform, locations: locationPoints, fontScale: 2,
+  initialSession: true, trafficProfile: 'detailed', platform, fontScale: 2, locationReport: {
+    locations: [regionForPoint(locationPoints[0], "California, United States"), regionForPoint(locationPoints[1], "England, United Kingdom"), regionForPoint(locationPoints[2], "Tokyo, Japan")],
+    edge_points: locationPoints,
+    country_totals: [
+      { label: "United Kingdom", country: "GB", visit_count: 20, unique_visitor_count: 2 },
+      { label: "United States", country: "US", visit_count: 12, unique_visitor_count: 8 },
+      { label: "Japan", country: "JP", visit_count: 4, unique_visitor_count: 1 },
+    ],
+  },
 }, async app => {
   await app.press('Traffic');
   const map = app.locationMap();
@@ -207,13 +305,13 @@ for (const platform of /** @type {const} */ (['ios', 'android'])) await scenario
   assert.match(map.uri, /^data:image\/svg\+xml;base64,/);
   assert.match(map.svg, /data-map-source="natural-earth-110m"/);
   assert.match(map.svg, /data-projection="equirectangular"/);
-  await app.press("Select London & <West> location");
+  await app.press("Select England, United Kingdom location");
   assert.match(app.locationMap()?.svg ?? "", /class="traffic-map__bubble-label"[^>]*>London &amp; &lt;West&gt;<\/text>/);
   assert.match(map.svg, /cx="162.93" cy="93.25"/);
   const radii = [...map.svg.matchAll(/class="traffic-map__bubble"[^>]* r="([\d.]+)"/g)].map(match => Number(match[1]));
   assert.equal(radii.length, 3); assert(radii[0] > radii[1]);
   assert.match(map.label, /unique visitors/);
-  assert.match(app.text(), /Los Angeles\s+8\s+12/);
+  assert.match(app.text(), /California, United States\s+12 edge views\s+8\s+12/);
   assert.equal(map.aspectRatio, 720 / 300);
   await app.system('dark');
   assert.notEqual(app.locationMap()?.svg, map.svg);
@@ -221,13 +319,14 @@ for (const platform of /** @type {const} */ (['ios', 'android'])) await scenario
   assert.match(app.locationMap()?.svg ?? '', /Los Angeles/);
   await app.failLocationMap();
   assert.match(app.text(), /Location map image unavailable/);
-  assert.match(app.text(), /London & <West>\s+2\s+20/);
+  assert.match(app.text(), /England, United Kingdom\s+20 edge views\s+2\s+20/);
+  assert(app.accessibleLabels().includes("United Kingdom. 2 unique visitors, 20 page views"));
   await app.system('light');
   assert.doesNotMatch(app.text(), /Location map image unavailable/);
 });
 
 await scenario('location world map has an explicit empty state', {
-  initialSession: true, trafficProfile: 'detailed', locations: [],
+  initialSession: true, trafficProfile: 'detailed',
 }, async app => {
   await app.press('Traffic'); assert.equal(app.locationMap(), null);
   assert.match(app.text(), /No location data yet/);
@@ -788,7 +887,7 @@ for (const trafficProfile of ["detailed", "aggregate"]) await scenario(`${traffi
     assert.match(app.text(),new RegExp(`${trafficProfile === "aggregate" ? "Accepted requests" : "Page views"} ${count}\\b`));
     if (trafficProfile === "detailed") {
       assert(app.locationMap()?.svg.includes(`Place ${interval}`));
-      assert(app.text().includes(`/page-${interval}`)); assert(app.text().includes(`source-${interval}`)); assert(app.text().includes(`Place ${interval}`));
+      assert(app.text().includes(`/page-${interval}`)); assert(app.text().includes(`source-${interval}`)); assert(app.text().includes("California, United States"));
       assert.match(app.text(),new RegExp(`Unique visitors ${count}\\b`));
     } else assert.match(app.text(),/Unique visitors.*unavailable/);
   };
@@ -1187,8 +1286,8 @@ console.log(`${scenarioCount} mobile app flow checks passed`);
 
 /**
  * @param {string} name
- * @param {{ initialSession: boolean, portfolioReport?: StatisticsFixture, fontScale?: number, direction?: "ltr" | "rtl", locations?: import("../src/types").LocationPoint[], uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
- * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, layoutStatisticsTotals: (summaryWidth: number, valueWidth: number) => Promise<string>, statisticsSiteDirection: (label: string) => string, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, buttonValue: (label:string) => string | undefined, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
+ * @param {{ initialSession: boolean, portfolioReport?: StatisticsFixture, fontScale?: number, direction?: "ltr" | "rtl", locationReport?: LocationReportFixture, uniqueTraffic?: boolean, invalidLocationMetadata?: boolean, platform?: "ios"|"android", logoutFailure?: boolean, multipleSites?: boolean, siteList?: () => Array<typeof site>, intervalCounts?: Record<string,number>, faviconFailure?: boolean, faviconFormat?: "png" | "svg" | "ico", emptySites?: boolean, avatarMode?: "refresh" | "expired" | "failed" | "invalid" | "oversized" | "conversion" | "conversion-throw" | "octet-stream", failFirstWrite?: boolean, account?: import("../src/types").Account, systemTheme?: "light" | "dark", storedTheme?: string, storageFailure?: boolean, readFailure?: boolean, holdWrites?: boolean, trafficProfile?: "detailed" | "aggregate", trend?: (siteID: string, interval: string) => TrendPoint[], recentVisits?: import("../src/types").VisitLogEntry[], dashboardFailure?: boolean, rejectLogin?: boolean, sitesFailure?: boolean, deferDashboard?: boolean, deferSites?: boolean, portfolioFailure?: boolean, deferPortfolio?: boolean }} options
+ * @param {(app: { signIn: (waitFor?: "idle" | "heldResponse") => Promise<void>, startPendingSignIn: () => Promise<void>, completeSignIn: () => Promise<void>, expectSignInPending: () => void, press: (label: string, waitFor?: "idle" | "heldResponse", touch?: {locationX:number,locationY:number}) => Promise<void>, refresh: () => Promise<void>, release: () => Promise<void>, expectSignedIn: () => void, text: () => string, requests: string[], requestURLs: string[], buttonLabels: () => string[], accessibleLabels: () => string[], openedURLs: string[], linkStyle: (label: string) => { fontSize: number; minHeight: number }, mapGeometry: () => {width:number|string,aspectRatio:number,centered:boolean}, mapMarkerSizes: () => number[], layoutMap: (width:number) => Promise<void>, failLocationMap: () => Promise<void>, locationMap: () => {uri:string,svg:string,label:string,aspectRatio:number}|null, homeIcon: () => number | undefined, statisticsBesideAvatar: () => boolean, layoutStatisticsTotals: (summaryWidth: number, valueWidth: number) => Promise<string>, statisticsSiteDirection: (label: string) => string, synchronizeStatistics: () => Promise<void>, type: (label:string,value:string) => Promise<void>, inputValue: (label:string) => string|null, expanded: (label:string) => boolean, keyboardDismissals: () => number, lastInterval: () => string, background: () => string, selected: (label:string) => boolean, storedTheme: () => string | undefined, system: (scheme: "light" | "dark", foreground?: boolean) => Promise<void>, remount: () => Promise<void>, recoverPhoto: () => void, holdNextPhoto: () => void, releasePhoto: () => Promise<void>, recoverStorage: () => void, releaseWrite: () => Promise<void>, trend: () => string[][], graph: () => {yLabel:string, topMargin:number, plotHeight:number, dateMargin:number, segments: import("react-test-renderer").ReactTestInstance[], points: import("react-test-renderer").ReactTestInstance[]}, layoutGraph: (width:number) => Promise<void>, bar: (label:string) => {value:string,width:string}|null, waitFor: (predicate: () => boolean) => Promise<void>, imageUris: () => string[], siteIcon: (label: string) => string | null, siteIconDecorative: (label: string) => boolean, siteIconError: (label: string) => Promise<void>, siteFilterInline: () => boolean, avatarEvent: (event: "load" | "error") => Promise<void>, avatarCallback: (event: "load" | "error") => () => void, setAccount: (account: import("../src/types").Account) => void, back: () => Promise<void>, buttonText: (label:string) => string, buttonValue: (label:string) => string | undefined, focused: () => string, nativeAppearance: () => string, statusBarStyle: () => string } & SiteStripHarness) => Promise<void>} check
  */
 async function scenario(name, options, check) {
   let authenticated = options.initialSession;
@@ -1202,7 +1301,7 @@ async function scenario(name, options, check) {
   let allocatedImageBlobs = 0;
   let closedImageBlobs = 0;
   /** @type {Device} */
-  const device = { direction: options.direction ?? "ltr", fontScale: options.fontScale ?? 1, storage: new Map(), scheme: options.systemTheme ?? "light", listeners: new Set(), foreground: new Set(), readFailure: options.readFailure ?? false, writeFailure: options.storageFailure ?? false, holdWrites: options.holdWrites ?? false, pendingWrites: [], failFirstWrite: options.failFirstWrite ?? false, writeCount: 0, back: new Set(), platform:options.platform ?? "ios", tags:new Map(), focused:[], nativeOverride: null, keyboardDismissals: 0, appState: "active", imageReadFailure: avatarMode === "conversion" ? "callback" : avatarMode === "conversion-throw" ? "throw" : "none" };
+  const device = { direction: options.direction ?? "ltr", fontScale: options.fontScale ?? 1, storage: new Map(), scheme: options.systemTheme ?? "light", listeners: new Set(), foreground: new Set(), readFailure: options.readFailure ?? false, writeFailure: options.storageFailure ?? false, holdWrites: options.holdWrites ?? false, pendingWrites: [], failFirstWrite: options.failFirstWrite ?? false, writeCount: 0, back: new Set(), platform:options.platform ?? "ios", tags:new Map(), focused:[], nativeOverride: null, keyboardDismissals: 0, appState: "active", openedURLs: [], imageReadFailure: avatarMode === "conversion" ? "callback" : avatarMode === "conversion-throw" ? "throw" : "none" };
   if (options.storedTheme !== undefined) device.storage.set("loopaware.mobile.theme", options.storedTheme);
   const visibleSite = { ...site, traffic_profile: options.trafficProfile ?? "aggregate" };
   /** @type {string[]} */
@@ -1274,7 +1373,7 @@ async function scenario(name, options, check) {
     }
     const interval = requestURL.searchParams.get("interval") || "30days";
     const uniqueOrder = requestURL.searchParams.get("sort") === "unique_visitors";
-    const ranked = (/** @type {"path"|"value"|"device_type"|"label"} */ key, /** @type {string} */ reach, /** @type {string} */ busy) => {
+    const ranked = (/** @type {"path"|"value"|"device_type"} */ key, /** @type {string} */ reach, /** @type {string} */ busy) => {
       const rows = [{[key]:busy,visit_count:20,unique_visitor_count:1},{[key]:reach,visit_count:3,unique_visitor_count:3}];
       return uniqueOrder ? rows.reverse() : rows;
     };
@@ -1309,9 +1408,17 @@ async function scenario(name, options, check) {
       }
       case "/api/reports/traffic/portfolio/schedule": payload = null; break;
       default:
-        if (options.trafficProfile === "detailed" && /\/visits\/(attribution|engagement|devices|locations)$/.test(path)) {
+        if (options.trafficProfile === "detailed" && path.endsWith("/visits/locations")) {
+          const point = options.intervalCounts ? edgePoint({ ...locationPoints[0], label: `Place ${interval}`, visit_count: visitCount, unique_visitor_count: visitCount }) : null;
+          const locations = options.invalidLocationMetadata ? [{ ...regionForPoint(locationPoints[0], "California, United States"), source: undefined }]
+            : point ? [regionForPoint(point, "California, United States")] : [];
+          payload = { site_id: path.split("/")[3], interval, limit: 10, locations,
+            country_totals: point ? [{ country: point.country, label: "United States", visit_count: visitCount, unique_visitor_count: visitCount }] : [],
+            edge_points: point ? [point] : [], uses_ip_geolocation: false, ...options.locationReport,
+          };
+        } else if (options.trafficProfile === "detailed" && /\/visits\/(attribution|engagement|devices)$/.test(path)) {
           payload = {
-            sources: options.uniqueTraffic ? ranked("value","reach-source","busy-source") : options.intervalCounts ? [{value:`source-${interval}`,visit_count:visitCount,unique_visitor_count:visitCount}] : [], mediums: [], campaigns: [], device_types: options.uniqueTraffic ? ranked("device_type","mobile","desktop") : options.intervalCounts ? [{device_type:"mobile",visit_count:visitCount,unique_visitor_count:visitCount}] : [], top_resolutions: [], top_viewports: [], locations: options.invalidLocationMetadata ? [{...locationPoints[0],source:undefined}] : options.locations ?? (options.uniqueTraffic ? ranked("label","Reach place","Busy place").map((item,index) => ({...locationPoints[index],...item})) : options.intervalCounts ? [{...locationPoints[0],label:`Place ${interval}`,visit_count:visitCount,unique_visitor_count:visitCount}] : []),
+            sources: options.uniqueTraffic ? ranked("value","reach-source","busy-source") : options.intervalCounts ? [{value:`source-${interval}`,visit_count:visitCount,unique_visitor_count:visitCount}] : [], mediums: [], campaigns: [], device_types: options.uniqueTraffic ? ranked("device_type","mobile","desktop") : options.intervalCounts ? [{device_type:"mobile",visit_count:visitCount,unique_visitor_count:visitCount}] : [], top_resolutions: [], top_viewports: [],
             tracked_visitor_count: 8, returning_visitor_count: 2, returning_visitor_rate: 0.25, average_pages_per_visitor: 1.5,
             depth_distribution: {}, observed_time_distribution: {},
           };
@@ -1398,6 +1505,15 @@ async function scenario(name, options, check) {
     }
     await check({
       text, requests, requestURLs, buttonLabels: () => tree().root.findAll(node => String(node.type) === "Pressable").map(node => node.props.accessibilityLabel ?? textContent(node.props.children)),
+      accessibleLabels: () => tree().root.findAll(node => String(node.type) === "View" && node.props.accessible).map(node => node.props.accessibilityLabel),
+      openedURLs: device.openedURLs,
+      linkStyle(label) {
+        const link = findButton(label);
+        assert.equal(link?.props.accessibilityRole, "link");
+        const text = link?.findAll(node => String(node.type) === "Text")[0];
+        assert(text);
+        return { fontSize: text.props.style.fontSize, minHeight: link?.props.style.minHeight };
+      },
       mapGeometry() {
         const frame = tree().root.findAll(node => node.props.testID === "location-map-frame")[0];
         const canvas = tree().root.findAll(node => node.props.testID === "location-map-canvas")[0];
@@ -1624,7 +1740,7 @@ function textContent(node) {
   return textContent(element.children ?? element.props?.children);
 }
 
-/** @typedef {{direction:"ltr"|"rtl",fontScale:number,storage: Map<string,string>, scheme: "light"|"dark", listeners: Set<()=>void>, foreground: Set<()=>void>, readFailure:boolean,writeFailure:boolean,holdWrites:boolean,pendingWrites:Array<()=>void>,failFirstWrite:boolean,writeCount:number,back:Set<()=>boolean>,platform:"ios"|"android",tags:Map<number,string>,focused:string[], nativeOverride:"light"|"dark"|null,keyboardDismissals:number,appState:"active"|"background",imageReadFailure:"none"|"callback"|"throw"}} Device */
+/** @typedef {{direction:"ltr"|"rtl",fontScale:number,storage: Map<string,string>, scheme: "light"|"dark", listeners: Set<()=>void>, foreground: Set<()=>void>, readFailure:boolean,writeFailure:boolean,holdWrites:boolean,pendingWrites:Array<()=>void>,failFirstWrite:boolean,writeCount:number,back:Set<()=>boolean>,platform:"ios"|"android",tags:Map<number,string>,focused:string[], nativeOverride:"light"|"dark"|null,keyboardDismissals:number,appState:"active"|"background",openedURLs:string[],imageReadFailure:"none"|"callback"|"throw"}} Device */
 /** @param {string} origin @param {typeof fetch} fetcher @param {() => Promise<unknown>} prompt @param {Device} device */
 function loadApp(origin, fetcher, prompt, device) {
   let assetLoadCount = 0;
@@ -1654,6 +1770,7 @@ function loadApp(origin, fetcher, prompt, device) {
     "react-native": { ...Object.fromEntries(nativeComponents.map(name => [name, name])), Platform: { OS: device.platform }, I18nManager: { isRTL: device.direction === "rtl" }, useWindowDimensions: () => ({ width: 375, height: 667, scale: 2, fontScale: device.fontScale }), Keyboard: {dismiss(){device.keyboardDismissals++;}},
       AccessibilityInfo: { setAccessibilityFocus: (/** @type {number} */ tag) => { const label=device.tags.get(tag); assert(label); device.focused.push(label); } },
       findNodeHandle: (/** @type {{tag:number}|null} */ node) => node?.tag ?? null,
+      Linking: { async openURL(/** @type {string} */ url) { device.openedURLs.push(url); } },
       Modal: NativeModal,
       BackHandler: { addEventListener: (/** @type {string} */ name, /** @type {()=>boolean} */ callback) => {device.back.add(callback); return {remove(){device.back.delete(callback);}};} },
       Appearance: { getColorScheme: () => device.nativeOverride ?? device.scheme, setColorScheme: (/** @type {"light"|"dark"|"unspecified"} */ value) => {device.nativeOverride=value === "unspecified" ? null : value; for (const notify of device.listeners) notify();}, addChangeListener: (/** @type {()=>void} */ notify) => { device.listeners.add(notify); return {remove(){ device.listeners.delete(notify); }}; } },

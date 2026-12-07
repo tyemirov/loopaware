@@ -183,9 +183,20 @@ export type DeviceBreakdown = {
   top_viewports: AttributionPoint[];
 };
 
-export type LocationPoint = {
+export type LocationCounts = {
+  visit_count: number;
+  unique_visitor_count: number;
+};
+
+export type LocationEvidenceSource = "edge_geo" | "ip_geo" | "timezone" | "locale" | "network" | "unknown";
+
+type LocationSourceCount = {
+  source: LocationEvidenceSource;
+  visit_count: number;
+};
+
+type LocationRecord = LocationCounts & {
   label: string;
-  source: string;
   signal: string;
   country: string;
   region: string;
@@ -193,15 +204,26 @@ export type LocationPoint = {
   latitude: number;
   longitude: number;
   confidence: number;
-  visit_count: number;
-  unique_visitor_count: number;
+  source_counts: LocationSourceCount[];
+};
+
+export type LocationPoint = LocationRecord & { source: "edge_geo" };
+
+export type LocationRow = LocationRecord & { source: LocationEvidenceSource | "mixed_geo" };
+
+export type LocationCountryTotal = LocationCounts & {
+  country: string;
+  label: string;
 };
 
 export type LocationDistribution = {
   site_id: string;
   interval: TrafficInterval;
   limit: number;
-  locations: LocationPoint[];
+  locations: LocationRow[];
+  country_totals: LocationCountryTotal[];
+  edge_points: LocationPoint[];
+  uses_ip_geolocation: boolean;
 };
 
 export type SentryIssue = {
