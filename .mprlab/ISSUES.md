@@ -5494,6 +5494,15 @@ Pull request delivery remains separate.
 
 ## Features
 
+- [x] [F028] (P1) {B170,B178} Resolve visitor countries and regions from local IP data.
+  Report country and first-level region for eligible public IPs in detailed traffic, including stored visits.
+  Use a local, versioned database and show IP estimates with their source. Store optional context-only browser timezone on incoming visits.
+  Verify IPv4, IPv6, lookup misses, historical visits, report surfaces, and the packaged database.
+  The backend image includes the December 2026 DB-IP snapshot. Report-time lookup enriches stored public IPs and uses a matching IP region to supplement country-only trusted edge data. Reports retain grouped visit and distinct visitor counts. Browser timezones marked as context appear in traffic exports.
+  The historical and context-only HTTP regressions, scheduled email, configuration and container audits, ten browser parity cases, and 122 mobile app-flow cases passed. An isolated container started with the shipped snapshot. Independent review passed.
+  Final `make ci` passed with the repository-pinned Gateway v9.1.0, including the Go race suite and all 501 browser and API cases.
+  Changed files include the lookup and snapshot tools, visit collector and reports, API and dashboard clients, runtime config and Dockerfile, traffic documentation, and tests.
+
 - [x] [F027] {B182,F026} Sort the site rows in portfolio traffic reports.
   Sort by visits, unique visitors, or site name in either direction. Default to visits with the highest count first.
   Use the existing web column headings and one compact mobile Sort menu.
