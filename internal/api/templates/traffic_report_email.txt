@@ -15,6 +15,9 @@ Devices:
 {{ end }}{{ else }}- No device data recorded.
 {{ end }}
 Locations:
-{{ if .Locations }}{{ range .Locations }}- {{ .Label }} ({{ if .IsIPGeolocation }}IP estimate from {{ .Signal }}{{ else }}{{ .Source }}: {{ .Signal }}, confidence {{ .Confidence }}{{ end }}): {{ .VisitCount }} visit{{ if ne .VisitCount 1 }}s{{ end }}
+{{ if .Locations }}{{ range .Locations }}- {{ template "location_label" . }}: {{ .VisitCount }} page view{{ if ne .VisitCount 1 }}s{{ end }}, {{ .UniqueVisitorCount }} unique visitor{{ if ne .UniqueVisitorCount 1 }}s{{ end }}{{ if or (eq .Source "edge_geo") (eq .Source "ip_geo") (eq .Source "mixed_geo") }} ({{ range $index, $source := .SourceCounts }}{{ if $index }}, {{ end }}{{ if eq $source.Source "edge_geo" }}Trusted edge{{ else }}IP estimate{{ end }}: {{ $source.VisitCount }}{{ end }}){{ end }}
 {{ end }}{{ else }}- No location data recorded.
+{{ end }}{{ if .IPGeolocationURL }}IP geolocation by DB-IP ({{ .IPGeolocationURL }})
 {{ end }}{{ end }}
+
+{{ define "location_label" }}{{ if eq .Source "timezone" }}Browser time zone ({{ .Signal }}){{ else if eq .Source "locale" }}Browser language region ({{ .Label }}){{ else }}{{ .Label }}{{ end }}{{ end }}

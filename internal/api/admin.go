@@ -381,24 +381,28 @@ type DeviceTypePoint struct {
 }
 
 type LocationDistributionResponse struct {
-	SiteID    string          `json:"site_id"`
-	Interval  string          `json:"interval"`
-	Limit     int             `json:"limit"`
-	Locations []LocationPoint `json:"locations"`
+	SiteID            string                 `json:"site_id"`
+	Interval          string                 `json:"interval"`
+	Limit             int                    `json:"limit"`
+	Locations         []LocationPoint        `json:"locations"`
+	CountryTotals     []LocationCountryTotal `json:"country_totals"`
+	EdgePoints        []LocationPoint        `json:"edge_points"`
+	UsesIPGeolocation bool                   `json:"uses_ip_geolocation"`
 }
 
 type LocationPoint struct {
-	Label              string  `json:"label"`
-	Source             string  `json:"source"`
-	Signal             string  `json:"signal"`
-	Country            string  `json:"country"`
-	Region             string  `json:"region"`
-	City               string  `json:"city"`
-	Latitude           float64 `json:"latitude"`
-	Longitude          float64 `json:"longitude"`
-	Confidence         int     `json:"confidence"`
-	VisitCount         int64   `json:"visit_count"`
-	UniqueVisitorCount int64   `json:"unique_visitor_count"`
+	Label              string                `json:"label"`
+	Source             string                `json:"source"`
+	Signal             string                `json:"signal"`
+	Country            string                `json:"country"`
+	Region             string                `json:"region"`
+	City               string                `json:"city"`
+	Latitude           float64               `json:"latitude"`
+	Longitude          float64               `json:"longitude"`
+	Confidence         int                   `json:"confidence"`
+	VisitCount         int64                 `json:"visit_count"`
+	UniqueVisitorCount int64                 `json:"unique_visitor_count"`
+	SourceCounts       []LocationSourceCount `json:"source_counts"`
 }
 
 type TopPageEntry struct {
@@ -1628,7 +1632,7 @@ func (handlers *SiteHandlers) LocationDistribution(context *gin.Context) {
 		return
 	}
 
-	var locations []LocationDistributionStat
+	var locations LocationReport
 	var err error
 	if interval.IsAll() {
 		locations, err = handlers.statsProvider.LocationDistribution(context.Request.Context(), site.ID, limit, sortOrder)
@@ -1641,10 +1645,13 @@ func (handlers *SiteHandlers) LocationDistribution(context *gin.Context) {
 	}
 
 	context.JSON(http.StatusOK, LocationDistributionResponse{
-		SiteID:    site.ID,
-		Interval:  interval.Value(),
-		Limit:     limit,
-		Locations: toLocationPoints(locations),
+		SiteID:            site.ID,
+		Interval:          interval.Value(),
+		Limit:             limit,
+		Locations:         toLocationPoints(locations.Locations),
+		CountryTotals:     locations.CountryTotals,
+		EdgePoints:        toLocationPoints(locations.EdgePoints),
+		UsesIPGeolocation: locations.UsesIPGeolocation,
 	})
 }
 
@@ -2736,9 +2743,6 @@ func toDeviceTypePoints(stats []DeviceTypeStat) []DeviceTypePoint {
 }
 
 func toLocationPoints(stats []LocationDistributionStat) []LocationPoint {
-	if len(stats) == 0 {
-		return nil
-	}
 	points := make([]LocationPoint, 0, len(stats))
 	for _, stat := range stats {
 		points = append(points, LocationPoint(stat))

@@ -128,12 +128,12 @@ func (provider *failingStatsProvider) DeviceBreakdownForDays(context.Context, st
 	return api.DeviceBreakdownStat{}, provider.deviceBreakdownError
 }
 
-func (provider *failingStatsProvider) LocationDistribution(context.Context, string, int, api.TrafficSort) ([]api.LocationDistributionStat, error) {
-	return nil, provider.locationDistributionError
+func (provider *failingStatsProvider) LocationDistribution(context.Context, string, int, api.TrafficSort) (api.LocationReport, error) {
+	return api.LocationReport{}, provider.locationDistributionError
 }
 
-func (provider *failingStatsProvider) LocationDistributionForDays(context.Context, string, int, int, api.TrafficSort) ([]api.LocationDistributionStat, error) {
-	return nil, provider.locationDistributionError
+func (provider *failingStatsProvider) LocationDistributionForDays(context.Context, string, int, int, api.TrafficSort) (api.LocationReport, error) {
+	return api.LocationReport{}, provider.locationDistributionError
 }
 
 func (provider *failingStatsProvider) ResolveVisitLocation(model.SiteVisit) (api.LocationDistributionStat, error) {

@@ -941,8 +941,9 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionGroupsByTimezoneSigna
 	require.NoError(testingT, database.Create(&visit).Error)
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
+	results := report.Locations
 	require.Len(testingT, results, 2)
 	require.Equal(testingT, "New York", results[0].Label)
 	require.Equal(testingT, locationSourceTimezone, results[0].Source)
@@ -952,6 +953,10 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionGroupsByTimezoneSigna
 	require.Equal(testingT, locationSourceTimezone, results[1].Source)
 	require.Equal(testingT, "Europe/London", results[1].Signal)
 	require.Equal(testingT, int64(1), results[1].VisitCount)
+	require.Zero(testingT, results[0].Latitude)
+	require.Zero(testingT, results[0].Longitude)
+	require.Empty(testingT, report.CountryTotals)
+	require.Empty(testingT, report.EdgePoints)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionExcludesBots(testingT *testing.T) {
@@ -969,9 +974,11 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionExcludesBots(testingT
 	require.NoError(testingT, database.Create(&botVisit).Error)
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
-	require.Empty(testingT, results)
+	require.Empty(testingT, report.Locations)
+	require.Empty(testingT, report.CountryTotals)
+	require.Empty(testingT, report.EdgePoints)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionFallsBackToLocaleSignal(testingT *testing.T) {
@@ -988,13 +995,16 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionFallsBackToLocaleSign
 	require.NoError(testingT, database.Create(&visit).Error)
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
+	results := report.Locations
 	require.Len(testingT, results, 1)
 	require.Equal(testingT, "United States", results[0].Label)
 	require.Equal(testingT, locationSourceLocale, results[0].Source)
 	require.Equal(testingT, "US", results[0].Signal)
 	require.Equal(testingT, int64(1), results[0].VisitCount)
+	require.Empty(testingT, report.CountryTotals)
+	require.Empty(testingT, report.EdgePoints)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(testingT *testing.T) {
@@ -1004,8 +1014,8 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(
 	visit, err := model.NewSiteVisit(model.SiteVisitInput{
 		SiteID:       siteID,
 		URL:          "https://example.com/page",
-		Timezone:     "Europe/London",
-		Locale:       "en-GB",
+		Timezone:     "America/Los_Angeles",
+		Locale:       "en-US",
 		GeoSource:    "cloudflare",
 		GeoCountry:   "US",
 		GeoRegion:    "CA",
@@ -1018,19 +1028,19 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(
 	require.NoError(testingT, database.Create(&visit).Error)
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
-	require.Len(testingT, results, 1)
-	require.Equal(testingT, "San Francisco, CA", results[0].Label)
-	require.Equal(testingT, locationSourceEdgeGeo, results[0].Source)
-	require.Equal(testingT, "cloudflare:US:CA:San Francisco", results[0].Signal)
-	require.Equal(testingT, "US", results[0].Country)
-	require.Equal(testingT, "CA", results[0].Region)
-	require.Equal(testingT, "San Francisco", results[0].City)
-	require.Equal(testingT, 37.7749, results[0].Latitude)
-	require.Equal(testingT, -122.4194, results[0].Longitude)
-	require.Equal(testingT, locationConfidenceEdgeExact, results[0].Confidence)
-	require.Equal(testingT, int64(1), results[0].VisitCount)
+	sources := []LocationSourceCount{{Source: locationSourceEdgeGeo, VisitCount: 1}}
+	require.Equal(testingT, []LocationDistributionStat{{
+		Label: "California, United States", Source: locationSourceEdgeGeo, Signal: locationSourceEdgeGeo,
+		Country: "US", Region: "California", VisitCount: 1, SourceCounts: sources,
+	}}, report.Locations)
+	require.Equal(testingT, []LocationCountryTotal{{Country: "US", Label: "United States", VisitCount: 1}}, report.CountryTotals)
+	require.Equal(testingT, []LocationDistributionStat{{
+		Label: "San Francisco, California", Source: locationSourceEdgeGeo, Signal: "cloudflare:US:CA:San Francisco",
+		Country: "US", Region: "California", City: "San Francisco", Latitude: 37.7749, Longitude: -122.4194,
+		Confidence: locationConfidenceEdgeExact, VisitCount: 1, SourceCounts: sources,
+	}}, report.EdgePoints)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionKeepsUnmappedCountryOnlyEdgeGeoSignal(testingT *testing.T) {
@@ -1045,6 +1055,7 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionKeepsUnmappedCountryO
 			Locale:     "en-GB",
 			GeoSource:  "cloudfront",
 			GeoCountry: "ES",
+			GeoRegion:  "Unrecognized subdivision",
 			Occurred:   time.Date(2024, 1, 1, index, 0, 0, 0, time.UTC),
 		})
 		require.NoError(testingT, err)
@@ -1052,17 +1063,14 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionKeepsUnmappedCountryO
 	}
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
-	require.Len(testingT, results, 1)
-	require.Equal(testingT, "ES", results[0].Label)
-	require.Equal(testingT, locationSourceEdgeGeo, results[0].Source)
-	require.Equal(testingT, "cloudfront:ES", results[0].Signal)
-	require.Equal(testingT, "ES", results[0].Country)
-	require.Equal(testingT, locationUnmappedCountryAnchor.Latitude, results[0].Latitude)
-	require.Equal(testingT, locationUnmappedCountryAnchor.Longitude, results[0].Longitude)
-	require.Equal(testingT, locationConfidenceEdgeCountry, results[0].Confidence)
-	require.Equal(testingT, int64(2), results[0].VisitCount)
+	require.Equal(testingT, []LocationDistributionStat{{
+		Label: "Spain", Source: locationSourceEdgeGeo, Signal: locationSourceEdgeGeo, Country: "ES", VisitCount: 2,
+		SourceCounts: []LocationSourceCount{{Source: locationSourceEdgeGeo, VisitCount: 2}},
+	}}, report.Locations)
+	require.Equal(testingT, []LocationCountryTotal{{Country: "ES", Label: "Spain", VisitCount: 2}}, report.CountryTotals)
+	require.Empty(testingT, report.EdgePoints)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionCountsUnknownSignal(testingT *testing.T) {
@@ -1078,8 +1086,9 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionCountsUnknownSignal(t
 	require.NoError(testingT, database.Create(&visit).Error)
 
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), siteID, 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
+	results := report.Locations
 	require.Len(testingT, results, 1)
 	require.Equal(testingT, locationUnknownLabel, results[0].Label)
 	require.Equal(testingT, locationSourceUnknown, results[0].Source)
@@ -1090,9 +1099,9 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionCountsUnknownSignal(t
 func TestDatabaseSiteStatisticsProviderLocationDistributionSkipsBlankSite(testingT *testing.T) {
 	database := openSiteStatsDatabase(testingT)
 	provider := NewDatabaseSiteStatisticsProvider(database)
-	results, err := provider.LocationDistribution(context.Background(), "   ", 10, TrafficSortPageViews)
+	report, err := provider.LocationDistribution(context.Background(), "   ", 10, TrafficSortPageViews)
 	require.NoError(testingT, err)
-	require.Nil(testingT, results)
+	require.Equal(testingT, LocationReport{}, report)
 }
 
 func TestDeviceBreakdownHelperFunctions(testingT *testing.T) {

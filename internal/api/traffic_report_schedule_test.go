@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +75,7 @@ type recordingTrafficReportStatsProvider struct {
 	devices                DeviceBreakdownStat
 	deviceDays             int
 	deviceLimit            int
-	locations              []LocationDistributionStat
+	locations              LocationReport
 	locationDays           int
 	locationLimit          int
 }
@@ -152,11 +154,11 @@ func (provider *recordingTrafficReportStatsProvider) DeviceBreakdownForDays(_ co
 	return provider.devices, nil
 }
 
-func (provider *recordingTrafficReportStatsProvider) LocationDistribution(context.Context, string, int, TrafficSort) ([]LocationDistributionStat, error) {
+func (provider *recordingTrafficReportStatsProvider) LocationDistribution(context.Context, string, int, TrafficSort) (LocationReport, error) {
 	return provider.locations, nil
 }
 
-func (provider *recordingTrafficReportStatsProvider) LocationDistributionForDays(_ context.Context, _ string, days int, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error) {
+func (provider *recordingTrafficReportStatsProvider) LocationDistributionForDays(_ context.Context, _ string, days int, limit int, sortOrder TrafficSort) (LocationReport, error) {
 	provider.locationDays = days
 	provider.locationLimit = limit
 	return provider.locations, nil
@@ -185,7 +187,9 @@ func buildTrafficReportHarness(testingT *testing.T, emailEnabled bool) trafficRe
 		devices: DeviceBreakdownStat{
 			DeviceTypes: []DeviceTypeStat{{DeviceType: "desktop", VisitCount: 8}},
 		},
-		locations: []LocationDistributionStat{{Label: "Los Angeles", Source: locationSourceTimezone, Signal: "America/Los_Angeles", Country: "US", Confidence: locationConfidenceTimezone, VisitCount: 9}},
+		locations: LocationReport{Locations: []LocationDistributionStat{
+			{Label: "Los Angeles", Source: locationSourceTimezone, Signal: "America/Los_Angeles", VisitCount: 9},
+		}},
 	}
 	emailSender := &recordingTrafficReportEmailSender{}
 	handlers := NewTrafficReportHandlers(database, zap.NewNop(), stats, emailSender, emailEnabled)
@@ -704,19 +708,36 @@ func TestBuildTrafficReportEmailScopesDimensionsToReportWindow(testingT *testing
 	require.Contains(testingT, report.message, "- desktop: 1 visit")
 	require.Contains(testingT, report.message, "- mobile: 1 visit")
 	require.NotContains(testingT, report.message, "tablet: 1 visit")
-	require.Contains(testingT, report.message, "- Los Angeles (timezone: America/Los_Angeles, confidence 45): 1 visit")
-	require.Contains(testingT, report.message, "- New York (timezone: America/New_York, confidence 45): 1 visit")
-	require.NotContains(testingT, report.message, "- UTC (timezone: UTC, confidence 45): 1 visit")
+	require.Contains(testingT, report.message, "- Browser time zone (America/Los_Angeles): 1 page view, 1 unique visitor")
+	require.Contains(testingT, report.message, "- Browser time zone (America/New_York): 1 page view, 1 unique visitor")
+	require.NotContains(testingT, report.message, "Browser time zone (UTC)")
 }
 
 func TestTrafficIdentityIPGeolocationEmail(testingT *testing.T) {
-	stats := &recordingTrafficReportStatsProvider{locations: []LocationDistributionStat{
-		{Label: "California, United States", Source: locationSourceIPGeo, Signal: "https://db-ip.com", Country: "US", Region: "California", VisitCount: 2},
-	}}
-	report, err := buildTrafficReportEmail(context.Background(), stats, model.Site{ID: testTrafficReportSiteID, Name: testTrafficReportSiteName}, model.TrafficReportSchedule{Frequency: model.TrafficReportFrequencyDaily})
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "location-rollup.json"))
 	require.NoError(testingT, err)
-	require.Contains(testingT, report.message, "California, United States (IP estimate from https://db-ip.com): 2 visits")
-	require.NotContains(testingT, report.message, "confidence")
+	var payload LocationDistributionResponse
+	require.NoError(testingT, json.Unmarshal(fixture, &payload))
+	site := model.Site{ID: testTrafficReportSiteID, Name: testTrafficReportSiteName}
+	schedule := model.TrafficReportSchedule{Frequency: model.TrafficReportFrequencyDaily}
+	const attribution = "IP geolocation by DB-IP (https://db-ip.com)"
+	for _, scenario := range []struct {
+		name      string
+		locations []LocationDistributionStat
+		want      string
+	}{
+		{"mixed area", []LocationDistributionStat{LocationDistributionStat(payload.Locations[0])}, "California, United States: 4 page views, 2 unique visitors (Trusted edge: 2, IP estimate: 2)"},
+		{"IP estimate below the location limit", []LocationDistributionStat{{Label: "New York, United States", Source: locationSourceEdgeGeo, VisitCount: 7, UniqueVisitorCount: 2, SourceCounts: []LocationSourceCount{{Source: locationSourceEdgeGeo, VisitCount: 7}}}}, "New York, United States: 7 page views, 2 unique visitors (Trusted edge: 7)"},
+	} {
+		testingT.Run(scenario.name, func(testingT *testing.T) {
+			stats := &recordingTrafficReportStatsProvider{locations: LocationReport{Locations: scenario.locations, UsesIPGeolocation: payload.UsesIPGeolocation}}
+			report, err := buildTrafficReportEmail(context.Background(), stats, site, schedule)
+			require.NoError(testingT, err)
+			require.Contains(testingT, report.message, scenario.want)
+			require.Equal(testingT, 1, strings.Count(report.message, attribution))
+			require.NotContains(testingT, report.message, "confidence")
+		})
+	}
 }
 
 func TestTrafficReportSchedulerSendsDueSchedule(testingT *testing.T) {

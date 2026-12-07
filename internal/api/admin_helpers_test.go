@@ -112,12 +112,12 @@ func (provider *stubStatsProvider) DeviceBreakdownForDays(context.Context, strin
 	return DeviceBreakdownStat{}, nil
 }
 
-func (provider *stubStatsProvider) LocationDistribution(context.Context, string, int, TrafficSort) ([]LocationDistributionStat, error) {
-	return nil, nil
+func (provider *stubStatsProvider) LocationDistribution(context.Context, string, int, TrafficSort) (LocationReport, error) {
+	return LocationReport{}, nil
 }
 
-func (provider *stubStatsProvider) LocationDistributionForDays(context.Context, string, int, int, TrafficSort) ([]LocationDistributionStat, error) {
-	return nil, nil
+func (provider *stubStatsProvider) LocationDistributionForDays(context.Context, string, int, int, TrafficSort) (LocationReport, error) {
+	return LocationReport{}, nil
 }
 
 func TestClassifyVisitBrowser(testingT *testing.T) {

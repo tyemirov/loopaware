@@ -149,7 +149,7 @@ func TestUniqueTrafficTieOrderAndUnidentifiedViews(testingT *testing.T) {
 		{"devices", "device_types", "device_type", "desktop"},
 		{"devices", "top_resolutions", "value", "1200x800"},
 		{"devices", "top_viewports", "value", "1200x800"},
-		{"locations", "locations", "country", "GB"},
+		{"locations", "locations", "country", "US"},
 	} {
 		response, err := server.Client().Get(server.URL + "/api/sites/" + site.ID + "/visits/" + scenario.endpoint + "?interval=all&sort=unique_visitors")
 		require.NoError(testingT, err)
@@ -167,4 +167,13 @@ func TestUniqueTrafficTieOrderAndUnidentifiedViews(testingT *testing.T) {
 			require.Equal(testingT, float64(9), last["visit_count"])
 		}
 	}
+	response, err := server.Client().Get(server.URL + "/api/sites/" + site.ID + "/visits/locations?interval=all&sort=unique_visitors&limit=1")
+	require.NoError(testingT, err)
+	defer response.Body.Close()
+	require.Equal(testingT, http.StatusOK, response.StatusCode)
+	var limited api.LocationDistributionResponse
+	require.NoError(testingT, json.NewDecoder(response.Body).Decode(&limited))
+	require.Len(testingT, limited.Locations, 1)
+	require.Equal(testingT, "US", limited.Locations[0].Country)
+	require.EqualValues(testingT, 7, limited.Locations[0].VisitCount)
 }
