@@ -265,7 +265,7 @@ mprlab_resources:
                   registry: https://registry.npmjs.org/
                   tag: latest
     release:
-        scheme: semver
+        scheme: calver
     targets:
         access:
             hosts:

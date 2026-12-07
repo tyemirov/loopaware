@@ -38,6 +38,18 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B186] (P2) Select CalVer for the LoopAware application release.
+  The selected manifest requested SemVer even though the application release policy requires CalVer.
+  The manifest now selects CalVer. The configuration audit and all 30 pinned Gateway manifest and npm policy cases passed.
+  An isolated Gateway v9.3.27 inspection allocated CalVer with the previous SemVer tag present. The deployment guide records the rollout dependency for retained SemVer receipts.
+  Changed files include `.mprlab/deploy/resources.yml`, `docs/deployment.md`, and this tracker.
+
+- [x] [B185] (P2) Keep malformed locale hints from interrupting traffic reports.
+  A stored locale consisting of separators caused the visits statistics endpoint to return HTTP 500.
+  The collector normalizes valid locale hints, retains explicitly supplied locale regions, and leaves malformed hints empty. Statistics, locations, and CSV reports handle malformed stored values.
+  Focused traffic tests reproduced the failure and passed with the race detector. They also cover malformed query and header values, script and numeric region tags, and long valid locale hints.
+  Changed files include `go.mod`, `internal/model/visit.go`, `internal/api/visit_collector.go`, `internal/api/site_stats.go`, their tests, and this tracker.
+
 - [x] [B184] {I069} Name the mobile Statistics sort actions for screen readers.
   With VoiceOver hints disabled, the summary cards announce their metrics and totals without identifying the sort action.
   Include the sort action in each card's accessible name and keep the totals and active direction available to screen readers.
@@ -4041,6 +4053,12 @@ Pull request delivery remains separate.
   `web/terms/index.html`, and `web/app/index.html`.
 
 ## Improvements
+
+- [x] [I071] (P2) Stream detailed traffic exports in bounded pages.
+  The export resolved every visit location before sending any CSV records. A focused HTTP test reproduced the delay.
+  The export reads up to 256 visits per page and starts sending rows while later lookups are pending. It releases SQLite before writing each page.
+  Focused race tests passed for 600 visits, timestamp ties, concurrent inserts, and lookup failures before and during the response. The interval export checks passed.
+  Changed files include `internal/api/admin.go`, `internal/api/middleware.go`, `internal/api/traffic_export_transport_test.go`, and this tracker.
 
 - [x] [I070] {F026} Use segmented date-range buttons in the web report preview.
   Show 1 day, 7 days, and 30 days as a single compact control. Check pointer and keyboard selection, the 30-day default, narrow layout, and preview updates through the browser.
