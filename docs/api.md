@@ -47,7 +47,7 @@ For aggregate sites, it reports all retained accepted-request counts.
 | `GET`   | `/api/sites/:id/visits/attribution`   | manager/team member | Source/medium/campaign attribution breakdown (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/visits/engagement`    | manager/team member | Visitor engagement metrics (default 30 days, optional `days` query param up to 90, or `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/visits/devices`       | manager/team member | Device, screen resolution, and viewport breakdowns (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
-| `GET`   | `/api/sites/:id/visits/locations`     | manager/team member | Location estimates from trusted edge or local IP data and counts by browser or network signal (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
+| `GET`   | `/api/sites/:id/visits/locations`     | manager/team member | Area and context rows, complete country totals, and trusted edge points (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/traffic-report-schedule` | manager | Read the selected-site traffic report schedule, including `recipient_mode` (`manager`, `team`, or `selected`) and selected team member emails |
 | `PUT`   | `/api/sites/:id/traffic-report-schedule` | manager | Save the selected-site traffic report schedule. `recipient_mode: "selected"` accepts only current per-site team member emails in `recipient_emails` |
 | `POST`  | `/api/sites/:id/traffic-report-schedule/test` | manager | Send the selected-site traffic report immediately to the schedule's resolved recipients |
@@ -113,10 +113,15 @@ A visit collector can send `timezone_role=context` with a nonempty `timezone` va
 The traffic export retains the timezone. Location inference excludes it.
 Any other explicit role or a role without a timezone returns `400` with `{"error":"invalid_timezone_role"}`.
 
-The Locations response identifies local IP estimates with `source: "ip_geo"` and the data provider URL in `signal`.
-`country` contains the country code and `region` contains the first subdivision name when available.
-For this source, `city` is empty. Zero values for `latitude`, `longitude`, and `confidence` encode unavailable precision.
-CSV exports leave `location_confidence` empty for IP estimates. The `country` field in recent visits and the export uses a country code when resolved from trusted edge or IP data.
+The Locations response contains three arrays and a report-wide attribution flag.
+
+- `locations` contains ranked area and context rows. Each geographic row uses an ISO alpha-2 country code and the verified first-level subdivision name when available. Edge and IP evidence for the same area share a row. `source` indicates `edge_geo`, `ip_geo`, or `mixed_geo`. `source_counts` gives page views per evidence source. Browser time zone and language appear as context rows. Area and context rows have zero `latitude` and `longitude`.
+- `country_totals` contains all resolved countries in the interval, ordered by page views. This array includes rows that fall outside the `locations` limit.
+- `edge_points` contains up to 10 ranked points with coordinates supplied by the trusted edge. The point limit applies independently of the `locations` limit.
+- `uses_ip_geolocation` is true if the selected traffic used DB-IP. Consumers display the [DB-IP attribution](https://db-ip.com) even when the limited area list omits those visits.
+
+Page views include events without a visitor ID. Each unique visitor count deduplicates nonempty visitor IDs within its own row, country, point, or site. One ID may appear in several areas during the interval.
+CSV exports contain one row per visit and leave `location_confidence` empty for IP estimates. The `country` field in recent visits and the export uses a country code when resolved from trusted edge or IP data.
 
 LA Sentry ingest accepts JSON with `site_id`, `event_id`, `timestamp`, `platform`, `environment`, `release`, `level`,
 `message`, `exception_type`, `stacktrace`, `request`, `user_hash`, `tags`, and `extra`. Rotate the per-site token from
@@ -131,11 +136,11 @@ This applies to `/visits/stats`, `/visits/attribution`, `/visits/devices`, and `
 The default is `page_views`. Invalid sort values return `400 invalid_sort`.
 
 Each detailed bucket includes `visit_count` for page views and `unique_visitor_count` for distinct visitors.
-The API applies the selected order before the result limit.
+The API applies the selected order before limiting ranked rows and points.
 Unique counts exclude empty visitor identifiers and use the final normalized bucket.
 Page views include visits without a visitor identifier.
 
-Equal unique counts use the canonical bucket key in ascending order.
+Equal unique counts use the canonical bucket key in ascending order. Locations ranks equal unique counts by page views first.
 The site, interval, and bot filters apply to both metrics.
 A visitor can appear in multiple buckets or dates. These unique counts are not additive.
 
