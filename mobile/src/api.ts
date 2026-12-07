@@ -25,7 +25,12 @@ import type {
   AttributionPoint,
   DeviceTypePoint,
   FeedbackMessage,
+  LocationArea,
+  LocationCounts,
+  LocationCountryTotal,
+  LocationEvidenceSource,
   LocationPoint,
+  LocationRow,
   MobileAppRegistration,
   LocationDistribution,
   SentryIssue,
@@ -46,6 +51,10 @@ const maxAvatarBytes = 1 << 20;
 const uniqueVisitorsSortQuery = "&sort=unique_visitors";
 const maxFaviconBytes = 128 * 1024;
 const faviconTransferLimit = 4;
+const locationCountryCode = /^[A-Z]{2}$/;
+const locationEvidenceSources = {
+  edge_geo: true, ip_geo: true, timezone: true, locale: true, network: true, unknown: true,
+} satisfies Record<LocationEvidenceSource, true>;
 type ImageContract = { subject: string; limit: number; sizeLabel: string; invalidCode: string; loadCode: string };
 type NativeImageBlob = Blob & { close: () => void };
 
@@ -184,7 +193,7 @@ export class LoopAwareApiClient {
         site.traffic_profile === "aggregate" ? Promise.resolve(null) : this.apiRequest<VisitAttribution>(`/api/sites/${siteID}/visits/attribution${rankedIntervalQuery}`),
         site.traffic_profile === "aggregate" ? Promise.resolve(null) : this.apiRequest<VisitEngagement>(`/api/sites/${siteID}/visits/engagement${intervalQuery}`),
         site.traffic_profile === "aggregate" ? Promise.resolve(null) : this.apiRequest<DeviceBreakdown>(`/api/sites/${siteID}/visits/devices${rankedIntervalQuery}`),
-        site.traffic_profile === "aggregate" ? Promise.resolve(null) : this.apiRequest<LocationDistribution>(`/api/sites/${siteID}/visits/locations${rankedIntervalQuery}`),
+        site.traffic_profile === "aggregate" ? Promise.resolve(null) : this.apiRequest<unknown>(`/api/sites/${siteID}/visits/locations${rankedIntervalQuery}`),
         this.apiRequest<SentryIssuesResponse>(`/api/sites/${siteID}/sentry/issues`),
         this.apiRequest<MobileAppsResponse>(`/api/sites/${siteID}/mobile-apps`),
         site.access_role === "admin" ? this.apiRequest<TeamMembersResponse>(`/api/sites/${siteID}/team`) : Promise.resolve({ site_id: site.id, team_members: [] }),
@@ -220,10 +229,7 @@ export class LoopAwareApiClient {
         top_resolutions: readVisitorCollection<AttributionPoint>(devices, "top_resolutions"),
         top_viewports: readVisitorCollection<AttributionPoint>(devices, "top_viewports"),
       },
-      locations: locations === null ? null : {
-        ...locations,
-        locations: readLocations(locations),
-      },
+      locations: site.traffic_profile === "aggregate" ? null : readLocationDistribution(locations, site.id, interval),
       sentryIssues: readCollection<SentryIssue>(sentryIssues, "issues"),
       mobileApps: readCollection<MobileAppRegistration>(mobileApps, "mobile_apps"),
       teamMembers: readCollection<TeamMember>(teamMembers, "team_members"),
@@ -419,28 +425,83 @@ function readTrafficCount(value: unknown, subject: string): number {
   return value;
 }
 
-function readVisitorCollection<T extends { visit_count: number; unique_visitor_count: number }>(payload: object, fieldName: string): T[] {
-  return readCollection<T>(payload, fieldName).map(item => {
-    if (typeof item !== "object" || item === null) {
-      throw new LoopAwareApiError(502, "mobile_api_invalid_traffic", `Read ${fieldName}: expected a traffic bucket.`);
-    }
-    readTrafficCount(item.unique_visitor_count, `${fieldName} unique visitors`);
-    readTrafficCount(item.visit_count, `${fieldName} page views`);
-    return item;
-  });
+function readVisitorBucket<T extends LocationCounts>(item: T, fieldName: string): T {
+  if (typeof item !== "object" || item === null) {
+    throw new LoopAwareApiError(502, "mobile_api_invalid_traffic", `Read ${fieldName}: expected a traffic bucket.`);
+  }
+  readTrafficCount(item.unique_visitor_count, `${fieldName} unique visitors`);
+  readTrafficCount(item.visit_count, `${fieldName} page views`);
+  return item;
 }
 
-function readLocations(payload: object): LocationPoint[] {
-  return readVisitorCollection<LocationPoint>(payload, "locations").map(location => {
-    if (typeof location.label !== "string" || location.label.trim() === "" ||
-        typeof location.latitude !== "number" || !Number.isFinite(location.latitude) || Math.abs(location.latitude) > 90 ||
-        typeof location.longitude !== "number" || !Number.isFinite(location.longitude) || Math.abs(location.longitude) > 180 ||
-        [location.source, location.signal, location.country, location.region, location.city].some(value => typeof value !== "string") ||
-        typeof location.confidence !== "number" || !Number.isFinite(location.confidence) || location.confidence < 0 || location.confidence > 100) {
-      throw new LoopAwareApiError(502, "mobile_api_invalid_location", "Read locations: invalid location coordinates, label, or metadata.");
+function readVisitorCollection<T extends LocationCounts>(payload: object, fieldName: string): T[] {
+  return readCollection<T>(payload, fieldName).map(item => readVisitorBucket(item, fieldName));
+}
+
+function invalidLocation(detail: string): LoopAwareApiError {
+  return new LoopAwareApiError(502, "mobile_api_invalid_location", `Read locations: invalid location report. ${detail}`);
+}
+
+function readLocationArray<T>(value: unknown, fieldName: string): T[] {
+  if (!Array.isArray(value)) throw invalidLocation(`${fieldName} must be an array.`);
+  return value as T[];
+}
+
+function readLocationRecord<T extends LocationRow>(location: T, fieldName: string): T {
+  readVisitorBucket(location, fieldName);
+  if (typeof location.label !== "string" || location.label.trim() === "" ||
+      typeof location.latitude !== "number" || !Number.isFinite(location.latitude) || Math.abs(location.latitude) > 90 ||
+      typeof location.longitude !== "number" || !Number.isFinite(location.longitude) || Math.abs(location.longitude) > 180 ||
+      [location.source, location.signal, location.country, location.region, location.city].some(value => typeof value !== "string") ||
+      (location.source !== "mixed_geo" && !Object.hasOwn(locationEvidenceSources, location.source)) ||
+      typeof location.confidence !== "number" || !Number.isFinite(location.confidence) || location.confidence < 0 || location.confidence > 100) {
+    throw invalidLocation(`${fieldName} contains invalid coordinates, a label, or metadata.`);
+  }
+  const sourceCounts = readLocationArray<LocationRow["source_counts"][number]>(location.source_counts, "source_counts");
+  for (const count of sourceCounts) {
+    if (!count || typeof count.source !== "string" || !Object.hasOwn(locationEvidenceSources, count.source)) {
+      throw invalidLocation(`${fieldName} contains an invalid source count.`);
     }
-    return location;
+    readTrafficCount(count.visit_count, `${fieldName} source page views`);
+  }
+  return location;
+}
+
+function readLocationPoint(point: LocationPoint): LocationPoint {
+  readLocationRecord(point, "edge_points");
+  if (point.source !== "edge_geo") throw invalidLocation("edge_points must use trusted edge geolocation.");
+  const areaIdentities = new Set<string>();
+  for (const area of readLocationArray<LocationArea>(point.areas, "edge point areas")) {
+    if (typeof area !== "object" || area === null || typeof area.country !== "string" ||
+        !locationCountryCode.test(area.country) || typeof area.region !== "string") {
+      throw invalidLocation("Edge point areas must contain a country code and a region string.");
+    }
+    const identity = JSON.stringify([area.country, area.region]);
+    if (areaIdentities.has(identity)) throw invalidLocation("Edge point areas must be unique.");
+    areaIdentities.add(identity);
+  }
+  return point;
+}
+
+function readLocationDistribution(payload: unknown, siteID: string, interval: TrafficInterval): LocationDistribution {
+  if (typeof payload !== "object" || payload === null) throw invalidLocation("Expected a report.");
+  const report = payload as LocationDistribution;
+  if (report.site_id !== siteID || report.interval !== interval || !Number.isSafeInteger(report.limit) || report.limit < 1 ||
+      typeof report.uses_ip_geolocation !== "boolean") {
+    throw invalidLocation("Expected the requested site and interval, a limit, and IP attribution metadata.");
+  }
+  const locations = readLocationArray<LocationRow>(report.locations, "locations").map(location => readLocationRecord(location, "locations"));
+  const countryTotals = readLocationArray<LocationCountryTotal>(report.country_totals, "country_totals").map(total => {
+    readVisitorBucket(total, "country_totals");
+    if (typeof total.country !== "string" || !locationCountryCode.test(total.country) || typeof total.label !== "string" || !total.label.trim()) {
+      throw invalidLocation("country_totals contains an invalid country code or label.");
+    }
+    return total;
   });
+  const edgePoints = readLocationArray<LocationPoint>(report.edge_points, "edge_points").map(readLocationPoint);
+  const coordinates = new Set(edgePoints.map(point => JSON.stringify([point.latitude, point.longitude])));
+  if (coordinates.size !== edgePoints.length) throw invalidLocation("edge_points contains multiple points at the same coordinates.");
+  return { ...report, locations, country_totals: countryTotals, edge_points: edgePoints };
 }
 
 function readCollection<T>(payload: object, fieldName: string): T[] {

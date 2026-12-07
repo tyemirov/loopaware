@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	"github.com/MarkoPoloResearchLab/loopaware/internal/ipgeo"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/model"
 )
 
@@ -632,14 +633,15 @@ type trafficReportEmail struct {
 }
 
 type trafficReportEmailTemplateData struct {
-	FrequencyLabel string
-	SiteName       string
-	WindowDays     int
-	PageViews      int64
-	UniqueVisitors int64
-	TopPages       []TopPageStat
-	Devices        []DeviceTypeStat
-	Locations      []LocationDistributionStat
+	FrequencyLabel   string
+	SiteName         string
+	WindowDays       int
+	PageViews        int64
+	UniqueVisitors   int64
+	TopPages         []TopPageStat
+	Devices          []DeviceTypeStat
+	Locations        []LocationDistributionStat
+	IPGeolocationURL string
 }
 
 func buildTrafficReportEmail(ctx context.Context, statsProvider SiteStatisticsProvider, site model.Site, schedule model.TrafficReportSchedule) (trafficReportEmail, error) {
@@ -679,7 +681,10 @@ func buildTrafficReportEmail(ctx context.Context, statsProvider SiteStatisticsPr
 		UniqueVisitors: uniqueVisitors,
 		TopPages:       topPages,
 		Devices:        devices.DeviceTypes,
-		Locations:      locations,
+		Locations:      locations.Locations,
+	}
+	if locations.UsesIPGeolocation {
+		templateData.IPGeolocationURL = ipgeo.AttributionURL
 	}
 
 	subject, subjectErr := renderTrafficReportEmailTemplate("subject", templateData)

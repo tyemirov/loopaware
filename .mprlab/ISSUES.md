@@ -38,6 +38,11 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B189] (P1) {F028,B170} Restore the web Locations map for IP-estimated visits.
+  The web dashboard rendered only a list when the Locations response contained IP estimates without coordinates. The existing Natural Earth map now shades countries by IP-estimated page views from the displayed rows and keeps the region counts beneath the map. Eligible coordinate signals retain their bubbles. The linked DB-IP credit uses a 10-pixel font at the default browser text size.
+  The browser regression reproduced the missing map. All ten surface-parity cases passed in Chromium, including IP-only and mixed responses, country totals, and the attribution size. Generated map checks and browser test type checks passed.
+  Changed files include `web/app/index.html`, `tests/scripts/generate-location-world-map.mjs`, `tests/specs/dashboard-surface-parity.spec.js`, `docs/dashboard.md`, and this tracker.
+
 - [x] [B188] (P2) {B187} Align LoopAware deployment guidance and checks with Gateway v9.3.27.
   The runbooks still allowed caller overrides for manifest inputs and instructed operators to inspect retained pipeline state. The deployment test also failed on the installed release because it overrode Gateway's Ansible runner.
   The current guidance uses the selected environment file, Gateway's retry and cleanup, and separate phase deadlines. Android signing diagnostics identify the manifest environment file. Mobile CI uses the published v9.3.27 package.
@@ -4066,6 +4071,15 @@ Pull request delivery remains separate.
   `web/terms/index.html`, and `web/app/index.html`.
 
 ## Improvements
+
+- [x] [I072] (P1) {B189,F028} Merge traffic geography across location sources.
+  Web, mobile, and scheduled reports group visits by verified country and subdivision. Maps use complete country totals and trusted coordinate points, with browser hints shown as context. The DB-IP credit follows the selected traffic even when the ranked rows exclude its estimates.
+  HTTP checks covered shared IPs, changing networks, anonymous page views, historical IP data, aliases, partial edge evidence, and ranking before the row limit. The affected Go packages passed under the race detector. Chromium dashboard, surface, proxy, and resource checks passed, along with the mobile component, API, type, and staging checks. The independent review verified the fixes. Validation followed the requested focused scope.
+  The branch review fixes resolve the bundled Berlin and District of Columbia labels, unify `UK` and `GB`, group identical coordinates, associate each point with its counted areas, distinguish unresolved countries, and apply canonical tie order before the row limit.
+  All six HTTP regressions passed. The affected Go packages passed under the race detector, along with 63 Chromium dashboard cases, 11 surface-parity cases, and 125 mobile app-flow cases. Mobile API boundary checks, browser and mobile type checks, and the generated map check passed. The independent reviewer confirmed all six fixes.
+  Changed files include `ARCHITECTURE.md`, `Dockerfile`, `docs/api.md`, `docs/dashboard.md`, `internal/api/admin.go`, `internal/api/admin_helpers_test.go`, `internal/api/admin_test.go`, `internal/api/location_rollup.go`, `internal/api/site_stats.go`, `internal/api/site_stats_additional_test.go`, `internal/api/templates/traffic_report_email.txt`, `internal/api/traffic_geolocation_transport_test.go`, `internal/api/traffic_report_schedule.go`, `internal/api/traffic_report_schedule_test.go`, and `internal/api/traffic_unique_transport_test.go`.
+  Other changes include `internal/ipgeo/LICENSE.unicode`, `internal/ipgeo/README.md`, `internal/ipgeo/generate_subdivisions.go`, `internal/ipgeo/subdivision_data.go`, `internal/ipgeo/subdivisions.go`, `internal/ipgeo/subdivisions_test.go`, `mobile/App.tsx`, `mobile/scripts/test-api-boundaries.mjs`, `mobile/scripts/test-app-flow.mjs`, `mobile/src/api.ts`, `mobile/src/location-map.ts`, `mobile/src/location-world.ts`, and `mobile/src/types.ts`.
+  Test and web changes include `tests/fixtures/location-rollup.json`, `tests/scripts/generate-location-world-map.mjs`, `tests/specs/api-admin.spec.js`, `tests/specs/dashboard-surface-parity.spec.js`, `tests/specs/dashboard-traffic.spec.js`, `tests/specs/seo-public-pages.spec.js`, `web/app/index.html`, `web/resources/index.html`, `web/resources/visitor-location-signals/index.html`, and this tracker.
 
 - [x] [I071] (P2) Stream detailed traffic exports in bounded pages.
   The export resolved every visit location before sending any CSV records. A focused HTTP test reproduced the delay.

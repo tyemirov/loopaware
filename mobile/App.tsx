@@ -1,5 +1,5 @@
 import { Image as FaviconImage } from "expo-image";
-import { locationMapImage, locationMapPosition } from "./src/location-map";
+import { locationMapImage, locationMapMarkers } from "./src/location-map";
 import { locationMapWidth, locationMapHeight } from "./src/location-world";
 import { StatusBar } from "expo-status-bar";
 import * as SecureStore from "expo-secure-store";
@@ -16,6 +16,7 @@ import {
   I18nManager,
   Image,
   Keyboard,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -38,7 +39,12 @@ import type {
   Account,
   DashboardTab,
   FeedbackMessage,
+  LocationArea,
+  LocationCounts,
+  LocationDistribution,
+  LocationEvidenceSource,
   LocationPoint,
+  LocationRow,
   PortfolioTrafficDays,
   VisibleTrafficReport,
   SentryIssue,
@@ -844,7 +850,7 @@ function TrafficSection(props: { dashboard: SiteDashboard; interval: TrafficInte
         <Bars items={devices.device_types} labelFor={(item) => sentenceCase(item.device_type)} valueFor={(item) => item.unique_visitor_count} detailFor={item => `${formatCount(item.visit_count)} page views`} />
       </Section>
       <Section title="Locations">
-        <LocationBreakdown locations={locations.locations} />
+        <LocationBreakdown report={locations} />
       </Section>
       <Section title="Trend">
         <TrendGraph trend={props.dashboard.trend.trend} measure="unique_visitors" />
@@ -854,67 +860,126 @@ function TrafficSection(props: { dashboard: SiteDashboard; interval: TrafficInte
 }
 
 const locationMapTouchSize = 44;
-// Edge coordinates start at 88; country anchors have confidence from 80 through 84.
-const minimumEdgeCoordinateConfidence = 88;
-const ipGeolocationSource = "ip_geo";
+const locationAttributionURL = "https://db-ip.com";
+const locationAttributionLabel = "IP geolocation by DB-IP";
+const locationSourceViewLabels: Record<LocationEvidenceSource, string> = {
+  edge_geo: "edge", ip_geo: "IP-estimated", timezone: "time zone", locale: "browser language", network: "network", unknown: "unknown source",
+};
+type LocationSelection = { kind: "row" | "point"; id: string };
 
-function mappedLocation(location: LocationPoint): boolean {
-  return (location.source === "timezone" || (location.source === "edge_geo" && location.confidence >= minimumEdgeCoordinateConfidence))
-    && location.label !== "UTC" && location.signal !== "missing_signal"
-    && (location.country !== "" || location.city !== "" || location.region !== "" || location.latitude !== 0 || location.longitude !== 0);
+function isGeographicLocation({ source }: LocationRow): boolean {
+  return source === "edge_geo" || source === "ip_geo" || source === "mixed_geo";
 }
 
-function unmappedLocationNote(location: LocationPoint): string {
-  if (location.source === ipGeolocationSource) return "IP estimate · DB-IP";
-  if (location.source === "locale") return "Browser language region";
-  if (location.source === "unknown") return location.signal === "timezone_unknown" ? "Unrecognized time zone" : "No location signal";
-  if (location.source === "edge_geo") return location.city || location.region ? "Coordinates unavailable" : "Country only";
-  return "";
+function locationRowIdentity(location: LocationRow): string {
+  return isGeographicLocation(location) ? JSON.stringify(["area", location.country, location.region])
+    : JSON.stringify([location.source, location.signal, location.label]);
 }
 
-function locationIdentity(location: LocationPoint): string {
-  return JSON.stringify([location.label, location.source, location.signal]);
+function locationPointIdentity(point: LocationPoint): string {
+  return JSON.stringify([point.latitude, point.longitude]);
 }
 
-function locationCountSummary(location: LocationPoint): string {
+function pointHasArea(point: LocationPoint, area: LocationArea): boolean {
+  return point.areas.some(association => association.country === area.country && association.region === area.region);
+}
+
+function locationCountSummary(location: LocationCounts): string {
   return `${formatCount(location.unique_visitor_count)} unique visitors, ${formatCount(location.visit_count)} page views`;
 }
 
-function locationDetail(location: LocationPoint): string {
-  if (location.source === ipGeolocationSource) return location.region ? "Region inferred from public IP" : "Country inferred from public IP";
-  if (location.label === "UTC" || location.signal === "timezone_unknown") return "Time zone has no map location";
-  if (location.source === "unknown") return "No geographic information was available for these visits";
-  if (location.source === "network") return "The network signal has no geographic coordinates";
-  const confidence = `${location.confidence}% location confidence`;
-  if (location.source === "timezone") return `Estimated from time zone · ${confidence}`;
-  if (location.source === "edge_geo" && mappedLocation(location)) return `Edge geolocation · ${confidence}`;
-  return confidence;
+function locationContextNote({ source }: LocationRow): string {
+  if (source === "timezone") return "Browser time zone";
+  if (source === "locale") return "Browser language region";
+  return "";
 }
 
-function LocationBreakdown({ locations }: { locations: LocationPoint[] }) {
+function locationRowDetail(location: LocationRow, point?: LocationPoint): string {
+  if (point) return `${point.label} · edge confidence ${point.confidence}`;
+  switch (location.source) {
+    case "edge_geo": return "Reported by the trusted edge.";
+    case "ip_geo": return location.region ? "Region estimated from public IP." : "Country estimated from public IP.";
+    case "mixed_geo": return "Based on trusted edge observations and public IP estimates.";
+    case "timezone": return "Reported by the visitor’s browser.";
+    case "locale": return "Region from the browser’s preferred language.";
+    case "network": return "The visit came from a local or private network.";
+    case "unknown":
+      if (location.signal === "edge_country_unresolved") return "Trusted edge coordinates with an unresolved country.";
+      if (location.signal === "timezone_unknown") return "Unrecognized browser time zone.";
+      return "No geographic information was available.";
+  }
+}
+
+function LocationAttribution() {
+  const { styles } = useAppStyles();
+  const [failed, setFailed] = useState(false);
+
+  async function openCredit() {
+    try {
+      await Linking.openURL(locationAttributionURL);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+
+  return <View>
+    <Pressable accessibilityRole="link" onPress={() => void openCredit()} style={styles.locationAttributionLink}>
+      <Text style={styles.locationAttribution}>{locationAttributionLabel}</Text>
+    </Pressable>
+    {failed ? <Text accessibilityRole="alert" style={styles.locationMetadata}>Could not open the DB-IP website.</Text> : null}
+  </View>;
+}
+
+function LocationTableHeading({ title }: { title: string }) {
+  const { styles } = useAppStyles();
+  return <View style={[styles.locationColumns, styles.locationTableHeading]}>
+    <Text accessibilityRole="header" style={[styles.locationNameColumn, styles.locationColumnLabel]}>{title}</Text>
+    <Text style={[styles.locationCountColumn, styles.locationColumnLabel]}>Unique visitors</Text>
+    <Text style={[styles.locationCountColumn, styles.locationColumnLabel]}>Page views</Text>
+  </View>;
+}
+
+function LocationTableValues({ label, counts, note }: { label: string; counts: LocationCounts; note?: string }) {
+  const { styles } = useAppStyles();
+  return <View style={styles.locationColumns}>
+    <View style={styles.locationNameColumn}>
+      <Text style={styles.locationName}>{label}</Text>
+      {note ? <Text style={styles.locationMetadata}>{note}</Text> : null}
+    </View>
+    <Text style={[styles.locationCountColumn, styles.locationNumber]}>{formatCount(counts.unique_visitor_count)}</Text>
+    <Text style={[styles.locationCountColumn, styles.locationNumber]}>{formatCount(counts.visit_count)}</Text>
+  </View>;
+}
+
+function LocationBreakdown({ report }: { report: LocationDistribution }) {
   const { colors, styles } = useAppStyles();
-  const { plotted, unlocated } = useMemo(() => {
-    const ranked = [...locations].sort((a, b) =>
-      b.unique_visitor_count - a.unique_visitor_count || b.visit_count - a.visit_count || a.label.localeCompare(b.label));
-    return { plotted: ranked.filter(mappedLocation), unlocated: ranked.filter(location => !mappedLocation(location)) };
-  }, [locations]);
-  const [selectedID, setSelectedID] = useState<string | null>(null);
+  const { locations, country_totals: countries, edge_points: edgePoints, uses_ip_geolocation: usesIPGeolocation } = report;
+  const rankedRows = useMemo(() => [...locations].sort((a, b) =>
+    Number(isGeographicLocation(b)) - Number(isGeographicLocation(a)) ||
+    b.unique_visitor_count - a.unique_visitor_count || b.visit_count - a.visit_count), [locations]);
+  const markers = useMemo(() => locationMapMarkers(edgePoints), [edgePoints]);
+  const [selection, setSelection] = useState<LocationSelection | null>(null);
   const [frameWidth, setFrameWidth] = useState<number | null>(null);
-  const selectedMarker = plotted.find(location => locationIdentity(location) === selectedID);
+  const requestedRow = selection?.kind === "row" ? locations.find(location => locationRowIdentity(location) === selection.id) : undefined;
+  const selectedMarker = markers.find(({ location }) => {
+    if (selection?.kind === "point") return locationPointIdentity(location) === selection.id;
+    return requestedRow !== undefined && isGeographicLocation(requestedRow) && pointHasArea(location, requestedRow);
+  });
+  const selectedRow = requestedRow ?? (selectedMarker && locations.find(location =>
+    isGeographicLocation(location) && pointHasArea(selectedMarker.location, location)));
   const canvasWidth = frameWidth === null ? null : Math.min(locationMapWidth, frameWidth);
   const labelWidth = selectedMarker && canvasWidth ? canvasWidth : locationMapWidth;
-  const image = useMemo(() => locationMapImage(plotted, colors, labelWidth, selectedMarker), [plotted, colors, labelWidth, selectedMarker]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [image]);
+  const image = useMemo(() => locationMapImage(countries, markers, colors, labelWidth, selectedMarker), [countries, markers, colors, labelWidth, selectedMarker]);
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  const mapFailed = image !== null && failedImage === image;
 
-  if (locations.length === 0) return <EmptyInline text="No location data yet." />;
-  const maximum = Math.max(1, ...plotted.map(location => location.unique_visitor_count));
-  const markers = plotted.map(location => ({ location, ...locationMapPosition(location, maximum) }));
+  const hasCounts = locations.length > 0 || countries.length > 0;
 
   function selectMarker(marker: typeof markers[number], event: GestureResponderEvent) {
     const touch = event?.nativeEvent;
     if (!canvasWidth || !touch || !Number.isFinite(touch.locationX) || !Number.isFinite(touch.locationY)) {
-      setSelectedID(locationIdentity(marker.location));
+      setSelection({ kind: "point", id: locationPointIdentity(marker.location) });
       return;
     }
     // Neighboring 44-point targets overlap on narrow screens. Use the closest bubble to the tap.
@@ -923,68 +988,65 @@ function LocationBreakdown({ locations }: { locations: LocationPoint[] }) {
     const y = marker.y + (touch.locationY - locationMapTouchSize / 2) * scale;
     const distance = (point: typeof marker) => (point.x - x) ** 2 + (point.y - y) ** 2;
     const nearest = markers.reduce((closest, point) => distance(point) < distance(closest) ? point : closest, marker);
-    setSelectedID(locationIdentity(nearest.location));
+    setSelection({ kind: "point", id: locationPointIdentity(nearest.location) });
   }
 
-  function renderLocationRow(location: LocationPoint, note = "") {
-    const id = locationIdentity(location);
-    const label = location.label === "UTC" ? "Unknown location" : location.label;
-    const selected = selectedID === id;
-    const detail = selected ? locationDetail(location) : "";
-    const subject = label === "Unknown location" ? label : `${label} location`;
+  function renderLocationRow(location: LocationRow) {
+    const id = locationRowIdentity(location);
+    const selected = selectedRow === location;
+    const label = location.source === "timezone" ? location.signal : location.label;
+    const context = locationContextNote(location);
+    const note = isGeographicLocation(location) ? location.source_counts.map(count =>
+      `${formatCount(count.visit_count)} ${locationSourceViewLabels[count.source]} ${count.visit_count === 1 ? "view" : "views"}`).join(" · ") : context;
+    const detail = selected ? locationRowDetail(location, selectedMarker?.location) : "";
+    const subject = location.source === "unknown" ? label : `${label} location`;
     return (
       <Pressable key={id} accessibilityRole="button"
-        accessibilityLabel={`Select ${subject}${note ? `, ${note.toLowerCase()}` : ""}`}
-        accessibilityValue={{ text: [locationCountSummary(location), detail].filter(Boolean).join(". ") }}
+        accessibilityLabel={`Select ${subject}${context ? `, ${context.toLowerCase()}` : ""}`}
+        accessibilityValue={{ text: [locationCountSummary(location), note, detail].filter(Boolean).join(". ") }}
         accessibilityState={{ selected, expanded: selected }}
-        onPress={() => setSelectedID(selected ? null : id)}
+        onPress={() => setSelection(selected ? null : { kind: "row", id })}
         style={[styles.locationRow, selected && styles.locationRowSelected]}>
-        <View style={styles.locationColumns}>
-          <View style={styles.locationNameColumn}>
-            <Text style={styles.locationName}>{label}</Text>
-            {note ? <Text style={styles.locationMetadata}>{note}</Text> : null}
-          </View>
-          <Text style={[styles.locationCountColumn, styles.locationNumber]}>{formatCount(location.unique_visitor_count)}</Text>
-          <Text style={[styles.locationCountColumn, styles.locationNumber]}>{formatCount(location.visit_count)}</Text>
-        </View>
+        <LocationTableValues label={label} counts={location} note={note} />
         {detail ? <Text style={styles.locationMetadata}>{detail}</Text> : null}
       </Pressable>
     );
   }
 
   return <View style={styles.sectionStack}>
-    {plotted.length > 0 ? <>
+    {image !== null ? <>
       <View testID="location-map-frame" style={styles.locationMapFrame}
         onLayout={event => setFrameWidth(event.nativeEvent.layout.width)}>
         <View testID="location-map-canvas" style={[styles.locationMapCanvas, canvasWidth === null ? null : { width: canvasWidth }]}>
-          <FaviconImage source={{ uri: image }} contentFit="contain" accessible accessibilityLabel="Visitor location map. Bubble size shows unique visitors."
+          <FaviconImage source={{ uri: image }} contentFit="contain" accessible accessibilityLabel="Visitor location map. Country shading shows page views. Bubble size shows unique visitors at trusted edge locations."
             style={{ width: "100%", aspectRatio: locationMapWidth / locationMapHeight, borderRadius: 12 }}
-            onError={() => setFailed(true)} onLoad={() => setFailed(false)} />
-          {!failed && markers.map(marker => (
-            <Pressable key={locationIdentity(marker.location)} accessibilityRole="button"
+            onError={() => setFailedImage(image)} onLoad={() => setFailedImage(current => current === image ? null : current)} />
+          {!mapFailed && markers.map(marker => (
+            <Pressable key={locationPointIdentity(marker.location)} accessibilityRole="button"
               accessibilityLabel={`Show ${marker.location.label} on map`}
               accessibilityValue={{ text: locationCountSummary(marker.location) }}
-              accessibilityState={{ selected: marker.location === selectedMarker }}
+              accessibilityState={{ selected: marker === selectedMarker }}
               onPress={event => selectMarker(marker, event)}
               style={[styles.locationMapMarker, { left: `${marker.x / locationMapWidth * 100}%`, top: `${marker.y / locationMapHeight * 100}%` }]} />
           ))}
         </View>
       </View>
-      {failed
-        ? <EmptyInline text="Location map image unavailable. Location counts appear below." />
-        : <Text style={styles.locationMetadata}>Bubble size shows unique visitors. Time zone locations are estimates.</Text>}
+      {mapFailed
+        ? <EmptyInline text={hasCounts ? "Location map image unavailable. Location counts appear below." : "Location map image unavailable."} />
+        : <Text style={styles.locationMetadata}>Country shading shows page views. Bubble size shows unique visitors at trusted edge locations.</Text>}
     </> : null}
-    <View>
-      <View style={[styles.locationColumns, styles.locationTableHeading]}>
-        <Text style={[styles.locationNameColumn, styles.locationColumnLabel]}>Location</Text>
-        <Text style={[styles.locationCountColumn, styles.locationColumnLabel]}>Unique visitors</Text>
-        <Text style={[styles.locationCountColumn, styles.locationColumnLabel]}>Page views</Text>
-      </View>
-      {plotted.map(location => renderLocationRow(location))}
-      {unlocated.length > 0 ? <View style={plotted.length > 0 && styles.unmappedLocationRows}>
-        {unlocated.map(location => renderLocationRow(location, unmappedLocationNote(location)))}
-      </View> : null}
-    </View>
+    {!hasCounts && edgePoints.length === 0 ? <EmptyInline text="No location data yet." /> : null}
+    {usesIPGeolocation ? <LocationAttribution /> : null}
+    {rankedRows.length > 0 ? <View>
+      <LocationTableHeading title="Location" />
+      {rankedRows.map(renderLocationRow)}
+    </View> : null}
+    {countries.length > 0 ? <View>
+      <LocationTableHeading title="Country totals" />
+      {countries.map(country => <View key={country.country} accessible accessibilityLabel={`${country.label}. ${locationCountSummary(country)}`} style={styles.locationRow}>
+        <LocationTableValues label={country.label} counts={country} />
+      </View>)}
+    </View> : null}
   </View>;
 }
 
@@ -1930,11 +1992,6 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
   locationRowSelected: {
     backgroundColor: colors.accentSurface,
   },
-  unmappedLocationRows: {
-    marginTop: 4,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
   locationName: {
     color: colors.ink,
     fontSize: 14,
@@ -1949,6 +2006,17 @@ function createStyles(colors: ThemeColors) { return StyleSheet.create({
     color: colors.muted,
     fontSize: 12,
     lineHeight: 17,
+  },
+  locationAttributionLink: {
+    alignSelf: "flex-start",
+    justifyContent: "center",
+    minHeight: locationMapTouchSize,
+  },
+  locationAttribution: {
+    color: colors.muted,
+    fontSize: 10,
+    lineHeight: 14,
+    textDecorationLine: "underline",
   },
   statGrid: {
     flexDirection: "row",

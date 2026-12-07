@@ -1303,10 +1303,11 @@ test.describe("admin api visit stats", () => {
     expect(locationCounts["timezone:America/New_York:New York"]).toBe(2);
     expect(locationCounts["timezone:Europe/London:London"]).toBe(2);
     expect(locationCounts["locale:US:United States"]).toBe(1);
-    expect(locationCounts["edge_geo:cloudflare:US:CA:San Francisco:San Francisco, CA"]).toBeUndefined();
     expect(locationCounts["timezone:Asia/Tokyo:Tokyo"]).toBeUndefined();
-    const edgeLocation = (payload.locations || []).find((entry) => entry.source === "edge_geo" && entry.signal === "cloudflare:US:CA:San Francisco");
-    expect(edgeLocation).toBeUndefined();
+    expect(payload.locations.every((entry) => entry.latitude === 0 && entry.longitude === 0)).toBe(true);
+    expect(payload.country_totals).toEqual([]);
+    expect(payload.edge_points).toEqual([]);
+    expect(payload.uses_ip_geolocation).toBe(false);
   });
 
   test("rejects invalid device breakdown limit", async () => {

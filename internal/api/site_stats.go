@@ -179,8 +179,8 @@ type SiteStatisticsProvider interface {
 	VisitEngagementAll(ctx context.Context, siteID string) (VisitEngagementStat, error)
 	DeviceBreakdown(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) (DeviceBreakdownStat, error)
 	DeviceBreakdownForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) (DeviceBreakdownStat, error)
-	LocationDistribution(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error)
-	LocationDistributionForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error)
+	LocationDistribution(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) (LocationReport, error)
+	LocationDistributionForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) (LocationReport, error)
 	ResolveVisitLocation(visit model.SiteVisit) (LocationDistributionStat, error)
 }
 
@@ -404,6 +404,7 @@ type LocationDistributionStat struct {
 	Confidence         int
 	VisitCount         int64
 	UniqueVisitorCount int64
+	SourceCounts       []LocationSourceCount
 }
 
 // IsIPGeolocation identifies country and region estimates from the local database.
@@ -1049,21 +1050,20 @@ func topDeviceTypeStats(counts map[string]int64, visitors bucketVisitorCounts, s
 	return entries
 }
 
-func (provider *DatabaseSiteStatisticsProvider) LocationDistribution(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error) {
+func (provider *DatabaseSiteStatisticsProvider) LocationDistribution(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) (LocationReport, error) {
 	return provider.locationDistribution(ctx, siteID, limit, time.Time{}, sortOrder)
 }
 
 // LocationDistributionForDays returns inferred visitor locations within the selected traffic interval window.
-func (provider *DatabaseSiteStatisticsProvider) LocationDistributionForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error) {
+func (provider *DatabaseSiteStatisticsProvider) LocationDistributionForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) (LocationReport, error) {
 	normalizedDays := normalizeVisitTrendDays(days)
 	return provider.locationDistribution(ctx, siteID, limit, visitWindowStartTime(normalizedDays), sortOrder)
 }
 
-func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context.Context, siteID string, limit int, startTime time.Time, sortOrder TrafficSort) ([]LocationDistributionStat, error) {
+func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context.Context, siteID string, limit int, startTime time.Time, sortOrder TrafficSort) (LocationReport, error) {
 	if strings.TrimSpace(siteID) == "" {
-		return nil, nil
+		return LocationReport{}, nil
 	}
-	normalizedLimit := normalizeLocationDistributionLimit(limit)
 
 	signalFields := []string{"visitor_id", "timezone", "timezone_context_only", "locale", "ip", "geo_source", "geo_country", "geo_region", "geo_city", "geo_latitude", "geo_longitude"}
 	groupColumns := make([]clause.Column, 0, len(signalFields))
@@ -1078,73 +1078,31 @@ func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context
 		clause.GroupBy{Columns: groupColumns},
 	).Rows()
 	if err != nil {
-		return nil, fmt.Errorf("read location signals for site %s: %w", siteID, err)
+		return LocationReport{}, fmt.Errorf("read location signals for site %s: %w", siteID, err)
 	}
 	defer rows.Close()
 
-	type locationDistributionAggregate struct {
-		stat            LocationDistributionStat
-		confidenceTotal int64
+	rollup := locationRollup{
+		locations: make(map[string]*locationTally),
+		countries: make(map[string]*countryTally),
+		points:    make(map[edgePointKey]*edgePointTally),
 	}
-	statsByKey := make(map[string]locationDistributionAggregate)
-	locationVisitors := make(bucketVisitorCounts)
 	for rows.Next() {
 		var group struct {
 			model.SiteVisit
 			VisitCount int64
 		}
 		if err := provider.database.ScanRows(rows, &group); err != nil {
-			return nil, fmt.Errorf("scan location signals for site %s: %w", siteID, err)
+			return LocationReport{}, fmt.Errorf("scan location signals for site %s: %w", siteID, err)
 		}
-		location, err := provider.ResolveVisitLocation(group.SiteVisit)
-		if err != nil {
-			return nil, fmt.Errorf("resolve location for site %s: %w", siteID, err)
+		if err := rollup.addVisit(visitSignals(group.SiteVisit), provider.ipGeolocation, group.VisitorID, group.VisitCount); err != nil {
+			return LocationReport{}, fmt.Errorf("resolve location for site %s: %w", siteID, err)
 		}
-		key := locationBucketKey(location)
-		locationVisitors.add(key, group.VisitorID)
-		current := statsByKey[key]
-		if current.stat.Label == "" {
-			current.stat = location
-		}
-		current.stat.VisitCount += group.VisitCount
-		current.confidenceTotal += int64(location.Confidence) * group.VisitCount
-		statsByKey[key] = current
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read location signals for site %s: %w", siteID, err)
+		return LocationReport{}, fmt.Errorf("read location signals for site %s: %w", siteID, err)
 	}
-
-	stats := make([]LocationDistributionStat, 0, len(statsByKey))
-	for key, aggregate := range statsByKey {
-		stat := aggregate.stat
-		stat.UniqueVisitorCount = int64(len(locationVisitors[key]))
-		if stat.VisitCount > 0 {
-			stat.Confidence = int((aggregate.confidenceTotal + stat.VisitCount/2) / stat.VisitCount)
-		}
-		stats = append(stats, stat)
-	}
-	sort.Slice(stats, func(leftIndex int, rightIndex int) bool {
-		if sortOrder == TrafficSortUniqueVisitors {
-			if stats[leftIndex].UniqueVisitorCount != stats[rightIndex].UniqueVisitorCount {
-				return stats[leftIndex].UniqueVisitorCount > stats[rightIndex].UniqueVisitorCount
-			}
-			return locationBucketKey(stats[leftIndex]) < locationBucketKey(stats[rightIndex])
-		}
-		if stats[leftIndex].VisitCount == stats[rightIndex].VisitCount {
-			if stats[leftIndex].Confidence != stats[rightIndex].Confidence {
-				return stats[leftIndex].Confidence > stats[rightIndex].Confidence
-			}
-			if stats[leftIndex].Label == stats[rightIndex].Label {
-				return stats[leftIndex].Source < stats[rightIndex].Source
-			}
-			return stats[leftIndex].Label < stats[rightIndex].Label
-		}
-		return stats[leftIndex].VisitCount > stats[rightIndex].VisitCount
-	})
-	if len(stats) > normalizedLimit {
-		stats = stats[:normalizedLimit]
-	}
-	return stats, nil
+	return rollup.report(normalizeLocationDistributionLimit(limit), sortOrder), nil
 }
 
 func normalizeLocationDistributionLimit(limit int) int {
@@ -1191,17 +1149,21 @@ func inferVisitLocation(signals visitLocationSignals, ipDatabase *ipgeo.Database
 	if edgeGeoOK {
 		return edgeGeoLocation, nil
 	}
+	return inferVisitLocationContext(signals), nil
+}
+
+func inferVisitLocationContext(signals visitLocationSignals) LocationDistributionStat {
 	timezoneLocation, timezoneOK := inferTimezoneLocation(signals)
 	if timezoneOK {
-		return timezoneLocation, nil
+		return timezoneLocation
 	}
 	localeLocation, localeOK := inferLocaleLocation(signals.Locale)
 	if localeOK {
-		return localeLocation, nil
+		return localeLocation
 	}
 	networkLocation, networkOK := inferNetworkLocation(signals.IP)
 	if networkOK {
-		return networkLocation, nil
+		return networkLocation
 	}
 	unknownSignal := locationUnknownSignal
 	if strings.TrimSpace(signals.Timezone) != "" {
@@ -1214,7 +1176,7 @@ func inferVisitLocation(signals visitLocationSignals, ipDatabase *ipgeo.Database
 		Latitude:   -53,
 		Longitude:  152,
 		Confidence: locationConfidenceUnknown,
-	}, nil
+	}
 }
 
 func inferEdgeGeoLocation(signals visitLocationSignals) (LocationDistributionStat, bool) {

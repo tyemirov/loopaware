@@ -1,0 +1,55 @@
+{
+  "locations": [
+    {
+      "label": "California, United States",
+      "source": "mixed_geo",
+      "signal": "https://db-ip.com",
+      "country": "US",
+      "region": "California",
+      "city": "",
+      "latitude": 0,
+      "longitude": 0,
+      "confidence": 0,
+      "visit_count": 4,
+      "unique_visitor_count": 2,
+      "source_counts": [{"source": "edge_geo", "visit_count": 2}, {"source": "ip_geo", "visit_count": 2}]
+    }
+  ],
+  "country_totals": [
+    {"country": "US", "label": "United States", "visit_count": 5, "unique_visitor_count": 2},
+    {"country": "CA", "label": "Canada", "visit_count": 1, "unique_visitor_count": 1}
+  ],
+  "edge_points": [
+    {
+      "label": "Los Angeles, California",
+      "source": "edge_geo",
+      "signal": "cloudflare:US:CA:Los Angeles",
+      "country": "US",
+      "region": "California",
+      "city": "Los Angeles",
+      "latitude": 34.0522,
+      "longitude": -118.2437,
+      "confidence": 95,
+      "visit_count": 1,
+      "unique_visitor_count": 1,
+      "source_counts": [{"source": "edge_geo", "visit_count": 1}],
+      "areas": [{"country": "US", "region": "California"}]
+    },
+    {
+      "label": "San Francisco, California",
+      "source": "edge_geo",
+      "signal": "cloudflare:USA:US-CA:San Francisco",
+      "country": "US",
+      "region": "California",
+      "city": "San Francisco",
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "confidence": 95,
+      "visit_count": 1,
+      "unique_visitor_count": 1,
+      "source_counts": [{"source": "edge_geo", "visit_count": 1}],
+      "areas": [{"country": "US", "region": "California"}]
+    }
+  ],
+  "uses_ip_geolocation": true
+}

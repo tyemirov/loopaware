@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import * as crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolveTestConfig } from '../helpers/config.js';
 import { buildSessionCookie } from '../helpers/auth.js';
 import { buildAdminUser, buildUniqueEmail, buildUniqueName, buildUniqueOrigin, createTestSite, openDashboard, selectSite, waitForDashboardReady } from '../helpers/fixtures.js';
@@ -8,6 +9,7 @@ import { apiRequest, collectVisit, createPortfolioTrafficReport, fetchPortfolioT
 
 const config = resolveTestConfig();
 const adminUser = buildAdminUser(config);
+const locationRollup = JSON.parse(readFileSync(new URL('../fixtures/location-rollup.json', import.meta.url), 'utf8'));
 
 function buildAdminCookie() {
   return buildSessionCookie(config, adminUser);
@@ -208,10 +210,9 @@ test('traffic graphics render selected-site trends and breakdowns', async ({ pag
   await expect(page.locator('#traffic-engagement-summary')).toContainText('Returning rate');
   await expect(page.locator('#device-types-chart .device-row[aria-label="mobile 1 visits"]')).toBeVisible();
   await expect(page.locator('#device-types-chart .device-row[aria-label="mobile 1 visits"] .device-row__icon svg')).toBeVisible();
-  await expect(page.locator('#locations-map svg')).toBeVisible();
-  await expect(page.locator('#locations-map circle[data-location-source="timezone"][data-location-signal="America/New_York"]')).toBeVisible();
-  await expect(page.locator('#locations-map .traffic-map__bubble-label[data-location-source="timezone"][data-location-signal="America/New_York"]')).toHaveText('New York');
-  expect(await locationBubbleCount(page, 'timezone', 'America/New_York')).toBe('2');
+  const locationsPanel = page.locator('#locations-map');
+  await expect(locationsPanel).toContainText('Browser timezone: America/New_York · 1 unique visitor · 2 page views');
+  await expect(locationsPanel.locator('svg')).toHaveCount(0);
 });
 
 test('traffic report schedule can be configured from dashboard', async ({ page }) => {
@@ -788,38 +789,39 @@ test('device row graph shows placeholder for new sites', async ({ page }) => {
   await expect(page.locator('#device-types-chart')).toContainText('No device data yet');
 });
 
-test('location map shows visit distribution with proportional bubbles', async ({ page }) => {
+test('location map shows edge page views with proportional bubbles', async ({ page }) => {
   const site = await createTrafficSite();
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page0`,
-    visitorId: buildVisitorId(),
-    timezone: 'America/Los_Angeles'
-  });
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page0-repeat`,
-    visitorId: buildVisitorId(),
-    timezone: 'America/Los_Angeles'
-  });
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page0-third`,
-    visitorId: buildVisitorId(),
-    timezone: 'America/Los_Angeles'
-  });
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page1`,
-    visitorId: buildVisitorId(),
-    timezone: 'America/New_York'
-  });
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page2`,
-    visitorId: buildVisitorId(),
-    timezone: 'America/New_York'
-  });
-  await collectVisit(config, site, {
-    url: `${site.allowed_origin}/page3`,
-    visitorId: buildVisitorId(),
-    timezone: 'Europe/London'
-  });
+  const newYorkSignal = 'cloudflare:US:NY:New York';
+  const londonSignal = 'cloudflare:GB:ENG:London';
+  const losAngeles = locationRollup.edge_points[0];
+  const losAngelesSignal = losAngeles.signal;
+  const edgePoints = [
+    { ...losAngeles, visit_count: 3, unique_visitor_count: 2 },
+    { ...losAngeles, label: 'New York', city: 'New York', region: 'New York', signal: newYorkSignal, latitude: 40.7128, longitude: -74.006, visit_count: 2 },
+    { ...losAngeles, label: 'London', city: 'London', country: 'GB', region: 'England', signal: londonSignal, latitude: 51.5072, longitude: -0.1276 },
+  ].map(point => ({
+    ...point,
+    source_counts: [{ source: 'edge_geo', visit_count: point.visit_count }],
+    areas: [{ country: point.country, region: point.region }],
+  }));
+  const countryTotals = [
+    { country: 'US', label: 'United States', visit_count: 5, unique_visitor_count: 3 },
+    { country: 'GB', label: 'United Kingdom', visit_count: 1, unique_visitor_count: 1 },
+  ];
+  const locations = edgePoints.map(({ areas, ...point }) => ({
+    ...point,
+    label: `${point.region}, ${countryTotals.find(country => country.country === point.country).label}`,
+    signal: 'edge_geo', city: '', latitude: 0, longitude: 0, confidence: 0,
+  }));
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: {
+    site_id: site.id,
+    interval: 'all',
+    limit: 10,
+    locations,
+    edge_points: edgePoints,
+    country_totals: countryTotals,
+    uses_ip_geolocation: false,
+  } }));
   await openDashboard(page, config, adminUser);
   await selectSite(page, site.id);
   await page.locator('#dashboard-section-tab-traffic').click();
@@ -829,26 +831,21 @@ test('location map shows visit distribution with proportional bubbles', async ({
   await expect(page.locator('#locations-map .traffic-map__land')).toHaveCount(1);
   await expect(page.locator('#locations-map .traffic-map__land')).toHaveAttribute('data-map-source', 'natural-earth-110m');
   await expect(page.locator('#locations-map .traffic-map__label-box')).toHaveCount(3);
-  await expect(page.locator('#locations-map circle[data-location-source="timezone"][data-location-signal="America/Los_Angeles"]')).toBeVisible();
-  await expect(page.locator('#locations-map circle[data-location-source="timezone"][data-location-signal="America/New_York"]')).toBeVisible();
-  await expect(page.locator('#locations-map circle[data-location-source="timezone"][data-location-signal="Europe/London"]')).toBeVisible();
-  await expect(page.locator('#locations-map .traffic-map__bubble-label[data-location-source="timezone"][data-location-signal="America/Los_Angeles"]')).toHaveText('Los Angeles');
-  await expect(page.locator('#locations-map .traffic-map__bubble-label[data-location-source="timezone"][data-location-signal="America/New_York"]')).toHaveText('New York');
-  await expect(page.locator('#locations-map .traffic-map__bubble-label[data-location-source="timezone"][data-location-signal="Europe/London"]')).toHaveText('London');
-  await expect(page.locator('#locations-map .traffic-map__bubble-count[data-location-source="timezone"][data-location-signal="America/Los_Angeles"]')).toBeVisible();
-  expect(await locationBubbleCount(page, 'timezone', 'America/Los_Angeles')).toBe('3');
-  expect(await locationBubbleCount(page, 'timezone', 'America/New_York')).toBe('2');
-  expect(await locationBubbleCount(page, 'timezone', 'Europe/London')).toBe('1');
-  const losAngelesRadius = await locationBubbleRadius(page, 'timezone', 'America/Los_Angeles');
-  const newYorkRadius = await locationBubbleRadius(page, 'timezone', 'America/New_York');
-  const londonRadius = await locationBubbleRadius(page, 'timezone', 'Europe/London');
+  await expect(page.locator('#locations-map circle[data-location-source="edge_geo"]')).toHaveCount(3);
+  await expect(page.locator('#locations-map .traffic-map__bubble-label')).toHaveText(['Los Angeles', 'New York', 'London']);
+  expect(await locationBubbleCount(page, 'edge_geo', losAngelesSignal)).toBe('3');
+  expect(await locationBubbleCount(page, 'edge_geo', newYorkSignal)).toBe('2');
+  expect(await locationBubbleCount(page, 'edge_geo', londonSignal)).toBe('1');
+  const losAngelesRadius = await locationBubbleRadius(page, 'edge_geo', losAngelesSignal);
+  const newYorkRadius = await locationBubbleRadius(page, 'edge_geo', newYorkSignal);
+  const londonRadius = await locationBubbleRadius(page, 'edge_geo', londonSignal);
   const landPath = await page.locator('#locations-map .traffic-map__land').getAttribute('d');
-  const losAngelesCoordinates = await locationBubbleCoordinates(page, 'timezone', 'America/Los_Angeles');
-  const newYorkCoordinates = await locationBubbleCoordinates(page, 'timezone', 'America/New_York');
-  const londonCoordinates = await locationBubbleCoordinates(page, 'timezone', 'Europe/London');
-  const losAngelesLabelCenterX = await locationLabelCenterX(page, 'timezone', 'America/Los_Angeles');
-  const newYorkLabelCenterX = await locationLabelCenterX(page, 'timezone', 'America/New_York');
-  const londonLabelCenterX = await locationLabelCenterX(page, 'timezone', 'Europe/London');
+  const losAngelesCoordinates = await locationBubbleCoordinates(page, 'edge_geo', losAngelesSignal);
+  const newYorkCoordinates = await locationBubbleCoordinates(page, 'edge_geo', newYorkSignal);
+  const londonCoordinates = await locationBubbleCoordinates(page, 'edge_geo', londonSignal);
+  const losAngelesLabelCenterX = await locationLabelCenterX(page, 'edge_geo', losAngelesSignal);
+  const newYorkLabelCenterX = await locationLabelCenterX(page, 'edge_geo', newYorkSignal);
+  const londonLabelCenterX = await locationLabelCenterX(page, 'edge_geo', londonSignal);
   expect(landPath.length).toBeGreaterThan(1000);
   expect(losAngelesCoordinates.latitude).toBeCloseTo(34.0522, 4);
   expect(losAngelesCoordinates.longitude).toBeCloseTo(-118.2437, 4);
@@ -881,8 +878,8 @@ test('location map separates browser language from visitor locations', async ({ 
   await selectSite(page, site.id);
   await page.locator('#dashboard-section-tab-traffic').click();
   await expect(page.locator('#locations-map')).toContainText('Browser language region: United States');
-  await expect(page.locator('#locations-map')).toContainText('1 unique visitors');
-  await expect(page.locator('#locations-map circle[data-location-source="locale"]')).toHaveCount(0);
+  await expect(page.locator('#locations-map')).toContainText('1 unique visitor');
+  await expect(page.locator('#locations-map svg')).toHaveCount(0);
 });
 
 test('location map ignores caller-supplied edge geo metadata', async ({ page }) => {
@@ -904,14 +901,10 @@ test('location map ignores caller-supplied edge geo metadata', async ({ page }) 
   await selectSite(page, site.id);
   await page.locator('#dashboard-section-tab-traffic').click();
 
-  const timezoneBubble = page.locator('#locations-map circle[data-location-source="timezone"][data-location-signal="Europe/London"]');
-  await expect(timezoneBubble).toBeVisible();
-  await expect(timezoneBubble).toHaveAttribute('data-location-country', 'GB');
-  await expect(timezoneBubble).toHaveAttribute('data-location-city', '');
-  await expect(timezoneBubble).toHaveAttribute('data-location-confidence', '60');
-  await expect(page.locator('#locations-map .traffic-map__bubble-label[data-location-source="timezone"][data-location-signal="Europe/London"]')).toHaveText('London');
-  expect(await locationBubbleCount(page, 'timezone', 'Europe/London')).toBe('1');
-  await expect(page.locator('#locations-map circle[data-location-source="edge_geo"]')).toHaveCount(0);
+  const locationsPanel = page.locator('#locations-map');
+  await expect(locationsPanel).toContainText('Browser timezone: Europe/London · 1 unique visitor · 1 page view');
+  await expect(locationsPanel).not.toContainText('San Francisco');
+  await expect(locationsPanel.locator('svg')).toHaveCount(0);
 });
 
 test('location map shows placeholder for new sites', async ({ page }) => {

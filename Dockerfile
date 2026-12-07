@@ -15,5 +15,6 @@ RUN apk add --no-cache ca-certificates && \
     mkdir -p /app/data /app/configs
 COPY --from=build /out/loopaware /app/loopaware
 COPY configs/geoip/dbip-country-region.mmdb /app/configs/geoip/dbip-country-region.mmdb
+COPY internal/ipgeo/LICENSE.unicode /app/configs/geoip/LICENSE.unicode
 EXPOSE 8080
 ENTRYPOINT ["/app/loopaware"]

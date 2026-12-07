@@ -6,6 +6,7 @@ const resourcePages = [
     path: '/resources/',
     canonical: 'https://loopaware.mprlab.com/resources/',
     title: 'LoopAware Resources',
+    dateModified: '2026-12-07',
   },
   {
     path: '/resources/feedback-widget/',
@@ -126,6 +127,7 @@ const resourcePages = [
     path: '/resources/visitor-location-signals/',
     canonical: 'https://loopaware.mprlab.com/resources/visitor-location-signals/',
     title: 'Visitor Location Signals',
+    dateModified: '2026-12-07',
   },
   {
     path: '/resources/bot-filtered-analytics/',
@@ -269,7 +271,7 @@ test('resource pages are crawlable and internally linked', async ({ request }) =
     expect(html).toContain('class="landing-body resource-body d-flex flex-column min-vh-100 bg-body text-body"');
     expect(html).toContain('<mpr-header data-config-url="/config-ui.yaml"');
     expect(html).toContain('<main class="flex-grow-1">');
-    expect(html).toContain('"dateModified": "2026-07-06"');
+    expect(html).toContain(`"dateModified": "${page.dateModified ?? '2026-07-06'}"`);
     expect(html).toContain('"@type": "BreadcrumbList"');
     expect(html).toContain('<mpr-footer id="resource-footer" class="mt-auto" sticky="false"');
     expect(html).toContain('horizontal-links=\'{&quot;alignment&quot;:&quot;left&quot;,&quot;links&quot;:[{&quot;label&quot;:&quot;Terms of Service&quot;,&quot;href&quot;:&quot;/terms/&quot;},{&quot;label&quot;:&quot;Resources&quot;,&quot;href&quot;:&quot;/resources/&quot;},{&quot;label&quot;:&quot;Pricing&quot;,&quot;href&quot;:&quot;/pricing/&quot;}]}\'');
@@ -288,6 +290,10 @@ test('resource pages are crawlable and internally linked', async ({ request }) =
       expect(html).toContain('Implementation checklist');
       expect(html).toContain('Common questions');
       expect(html).toContain('"@type": "FAQPage"');
+    }
+    if (page.path === '/resources/visitor-location-signals/') {
+      expect(html).toMatch(/\/api\/sites\/:id\/(?:<wbr>)?visits\/locations/);
+      expect(html).toContain('Browser time zone and language add context alongside the map.');
     }
   }
 });

@@ -142,15 +142,16 @@ Aggregate sites show daily request counts. Their unique visitor, engagement, dev
 ## Location maps
 
 Web and mobile use the same Natural Earth world geography and equirectangular projection.
-The map shows location bubbles. Mobile labels the selected bubble.
-Mobile bubble size shows unique visitors. Web bubble size shows page views.
+Country shading shows all geographic page views in the selected interval, including areas outside the ranked list.
+Point bubbles group visits with the same trusted edge coordinates. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views.
+Countries without an outline appear with their counts.
 
-The selected traffic interval applies to the map and location counts.
+The ranked rows group compatible country and region evidence, with page views listed for each source.
+On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight an associated point when available. Selecting a point that belongs to several areas expands the highest-ranked associated row in the table.
+Tap the selected area again to collapse its details. Browser and network context appears below the geographic rows. Trusted points with an unresolved country have their own context row.
+The mobile map fits the available width up to 720 points. Location selection remains after rotation.
 
-On mobile, the table ranks locations by unique visitors, then by page views.
-Select a row to show the location source and available confidence beneath its counts. A row with a map point also highlights its bubble.
-Tap the selected row again to collapse its details. Traffic without a map point appears at the bottom of the table.
-The map fits the available width up to 720 points. Location selection remains after rotation.
+Each area, country, and site total counts distinct visitor IDs independently. A visitor can appear in several areas over time. Visits without an ID add page views.
 
 Light and dark themes apply automatically. Aggregate sites keep location metrics unavailable.
 The map uses local assets and does not request external map tiles.
@@ -172,17 +173,14 @@ Page views appear as explicitly labeled supporting information and include repea
 `Pages/visitor` remains the average page count per tracked visitor.
 The mobile client requests `sort=unique_visitors` for detailed breakdowns.
 
-Web and email reports keep their current page-view ranking.
+Web and email reports rank areas by page views. Scheduled emails use the same area grouping and source counts.
 
 ## Location map signals
 
-Countries and regions estimated from public IPs appear as counts. Reports use the current local database for recent and historical visits with usable public IPs. The estimate reflects the visitor's connection and may describe a VPN, mobile carrier, or corporate network. [IP geolocation by DB-IP](https://db-ip.com)
+Reports use the current local database for recent and historical visits with usable public IPs. The estimate reflects the visitor's connection and may describe a VPN, mobile carrier, or corporate network. [IP geolocation by DB-IP](https://db-ip.com)
 
-Browser language regions, country-only edge signals, unknown locations, and local networks also appear as counts.
-
-Timezone points are estimates. Edge coordinates require a confidence value of at least 88.
-Country-only edge signals have confidence values from 80 through 84.
-Each row keeps its unique visitor and page view counts.
+Regions resolve to a verified first-level subdivision. A local IP estimate can supply the region when it agrees with the trusted edge country and the edge supplies no verified region. Where the evidence supports only a country, the visit contributes to that country's counts.
+Browser time zone, browser language, local network, and unknown location appear as context alongside the geographic counts. The map uses geographic evidence from the trusted edge and the local IP database.
 
 ## Mobile account settings
 

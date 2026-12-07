@@ -1,6 +1,8 @@
-import type { LocationPoint } from "./types";
+import type { LocationCountryTotal, LocationPoint } from "./types";
 import type { ThemeColors } from "./theme";
-import { locationWorldLandPath, locationMapWidth, locationMapHeight, projectLocationCoordinates } from "./location-world";
+import { locationCountryPaths, locationWorldLandPath, locationMapWidth, locationMapHeight, projectLocationCoordinates } from "./location-world";
+
+type LocationMapMarker = { location: LocationPoint; x: number; y: number; radius: number };
 
 function escapeXML(value: string): string {
   return value.replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character]!);
@@ -20,18 +22,31 @@ function base64UTF8(value: string): string {
   return result;
 }
 
-export function locationMapPosition(location: LocationPoint, maximum: number): { x: number; y: number; radius: number } {
-  const { x, y } = projectLocationCoordinates(location);
-  const radius = 5 + Math.sqrt(location.unique_visitor_count / maximum) * 17;
-  return {
-    x: Math.max(radius + 16, Math.min(locationMapWidth - radius - 16, x)),
-    y: Math.max(radius + 16, Math.min(locationMapHeight - radius - 16, y)),
-    radius,
-  };
+export function locationMapMarkers(points: LocationPoint[]): LocationMapMarker[] {
+  const maximum = Math.max(1, ...points.map(point => point.unique_visitor_count));
+  return points.map(location => {
+    const { x, y } = projectLocationCoordinates(location);
+    const radius = 5 + Math.sqrt(location.unique_visitor_count / maximum) * 17;
+    return {
+      location,
+      x: Math.max(radius + 16, Math.min(locationMapWidth - radius - 16, x)),
+      y: Math.max(radius + 16, Math.min(locationMapHeight - radius - 16, y)),
+      radius,
+    };
+  });
 }
 
-export function locationMapImage(locations: LocationPoint[], colors: ThemeColors, labelWidth: number, selected?: LocationPoint): string {
-  const maximum = Math.max(...locations.map(location => location.unique_visitor_count), 1);
+export function locationMapImage(countries: LocationCountryTotal[], markers: LocationMapMarker[], colors: ThemeColors, labelWidth: number, selected?: LocationMapMarker): string | null {
+  const maximumCountryViews = Math.max(1, ...countries.map(country => country.visit_count));
+  const countryPaths = countries.map(country => {
+    const geography = locationCountryPaths.get(country.country);
+    if (!geography) return "";
+    const opacity = (0.28 + 0.62 * Math.sqrt(country.visit_count / maximumCountryViews)).toFixed(2);
+    return `<path class="traffic-map__country" data-location-country="${country.country}" data-visit-count="${country.visit_count}" data-unique-visitor-count="${country.unique_visitor_count}" d="${geography.outline}" fill="${colors.teal}" fill-opacity="${opacity}">
+      <title>${escapeXML(country.label)}: ${country.unique_visitor_count} unique visitors, ${country.visit_count} page views</title>
+    </path>`;
+  }).join("");
+  if (markers.length === 0 && countryPaths === "") return null;
   const grid = [-120, -60, 0, 60, 120].map(longitude => {
     const { x } = projectLocationCoordinates({ latitude: 0, longitude });
     return `<line x1="${x}" y1="0" x2="${x}" y2="${locationMapHeight}"/>`;
@@ -39,25 +54,24 @@ export function locationMapImage(locations: LocationPoint[], colors: ThemeColors
     const { y } = projectLocationCoordinates({ latitude, longitude: 0 });
     return `<line x1="0" y1="${y}" x2="${locationMapWidth}" y2="${y}"/>`;
   })).join("");
-  const bubble = (location: LocationPoint) => {
-    const { x, y, radius } = locationMapPosition(location, maximum);
-    const active = location === selected;
+  const bubble = (marker: LocationMapMarker) => {
+    const { location, x, y, radius } = marker;
+    const active = marker === selected;
     return `<g><title>${escapeXML(location.label)}: ${location.unique_visitor_count} unique visitors, ${location.visit_count} page views</title>
       <circle class="traffic-map__bubble" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${radius.toFixed(2)}" fill="${colors.teal}" fill-opacity="${active ? 0.65 : 0.35}" stroke="${active ? colors.ink : colors.tealDark}" stroke-width="${active ? 2.5 : 1.5}"/>
     </g>`;
   };
-  const markers = locations.filter(location => location !== selected).map(bubble).join("");
-  const activeMarker = selected ? bubble(selected) + locationMapLabel(selected, maximum, colors, labelWidth) : "";
+  const bubbles = markers.filter(marker => marker !== selected).map(bubble).join("");
+  const activeMarker = selected ? bubble(selected) + locationMapLabel(selected, colors, labelWidth) : "";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${locationMapWidth}" height="${locationMapHeight}" viewBox="0 0 ${locationMapWidth} ${locationMapHeight}" data-map-source="natural-earth-110m" data-projection="equirectangular">
     <rect width="${locationMapWidth}" height="${locationMapHeight}" fill="${colors.surface}"/>
     <path class="traffic-map__land" d="${locationWorldLandPath}" fill="${colors.surfaceAlt}" stroke="${colors.muted}" stroke-opacity="0.5" stroke-width="0.75"/>
-    <g stroke="${colors.border}" stroke-width="1">${grid}</g>${markers}${activeMarker}
+    ${countryPaths}<g stroke="${colors.border}" stroke-width="1">${grid}</g>${bubbles}${activeMarker}
   </svg>`;
   return `data:image/svg+xml;base64,${base64UTF8(svg)}`;
 }
 
-function locationMapLabel(location: LocationPoint, maximum: number, colors: ThemeColors, canvasWidth: number): string {
-  const { x, y, radius } = locationMapPosition(location, maximum);
+function locationMapLabel({ location, x, y, radius }: LocationMapMarker, colors: ThemeColors, canvasWidth: number): string {
   const characters = Array.from(location.label);
   const label = characters.length > 16 ? `${characters.slice(0, 15).join("")}…` : location.label;
   const scale = locationMapWidth / canvasWidth;
