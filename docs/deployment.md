@@ -47,6 +47,11 @@ Keep `TRUSTED_PROXY_CIDR` in the selected manifest aligned with that network whe
 Caddy replaces incoming forwarding headers under its [default reverse proxy policy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults).
 The ingress `access.trusted_networks` list controls rate-limit exemptions; it does not configure the API's proxy trust.
 
+The backend image includes the [versioned IP geolocation database](../configs/geoip/README.md).
+Reports apply that database to public IPs already stored with detailed visits, including visits recorded before this feature.
+Refresh the snapshot before building an image with a new dataset. Activate this LoopAware backend before deploying collectors that use `timezone_role=context`.
+Older native builds can show a 0% placeholder in the details of an IP estimate. The updated app shows the source and available geographic detail.
+
 On startup, a transactional one-time migration marks historical HeadlessChrome, Google-InspectionTool, and
 Chrome-Lighthouse visits as automated. The `browser_audit_visits_migrated` log records the committed changed-row count.
 The migration preserves all rows and other fields. Historical private proxy addresses cannot recover the original client

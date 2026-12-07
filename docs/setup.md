@@ -101,6 +101,7 @@ LoopAware reads one backend runtime YAML file through `github.com/tyemirov/utils
 analytics:
   aggregate_retention_days: 90
   exclude_private_ips: true
+  ip_geolocation_database_path: geoip/dbip-country-region.mmdb
 server:
   address: "${APP_ADDR}"
   public_base_url: "${PUBLIC_BASE_URL}"
@@ -164,6 +165,10 @@ values.
 
 The tracked local, test, and ComputerCat stacks give gHTTP a fixed address and trust only that address. The
 production manifest trusts the gateway-owned internal network because Caddy is the only public path to the API service.
+
+`analytics.ip_geolocation_database_path` accepts an absolute path or a path relative to the selected YAML file.
+The server verifies the snapshot at startup. An empty or omitted path disables the local IP lookup for that config.
+The standard config and image include the [DB-IP country and region snapshot](../configs/geoip/README.md).
 
 When running via Docker Compose, create private local `.env.*` files explicitly. The tracked examples document variable names only. Their values are intentionally unusable and must never be copied, sourced, or passed to Compose.
 

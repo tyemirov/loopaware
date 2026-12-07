@@ -47,7 +47,7 @@ For aggregate sites, it reports all retained accepted-request counts.
 | `GET`   | `/api/sites/:id/visits/attribution`   | manager/team member | Source/medium/campaign attribution breakdown (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/visits/engagement`    | manager/team member | Visitor engagement metrics (default 30 days, optional `days` query param up to 90, or `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/visits/devices`       | manager/team member | Device, screen resolution, and viewport breakdowns (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
-| `GET`   | `/api/sites/:id/visits/locations`     | manager/team member | Inferred visitor locations from edge geo, timezone, locale, network, or unknown signals with confidence metadata (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
+| `GET`   | `/api/sites/:id/visits/locations`     | manager/team member | Location estimates from trusted edge or local IP data and counts by browser or network signal (optional `limit` query param up to 50, optional `interval=all\|1day\|7days\|30days`) |
 | `GET`   | `/api/sites/:id/traffic-report-schedule` | manager | Read the selected-site traffic report schedule, including `recipient_mode` (`manager`, `team`, or `selected`) and selected team member emails |
 | `PUT`   | `/api/sites/:id/traffic-report-schedule` | manager | Save the selected-site traffic report schedule. `recipient_mode: "selected"` accepts only current per-site team member emails in `recipient_emails` |
 | `POST`  | `/api/sites/:id/traffic-report-schedule/test` | manager | Send the selected-site traffic report immediately to the schedule's resolved recipients |
@@ -108,6 +108,15 @@ streams remain open.
 
 Public visit collection separately allows 120 requests per 30 seconds for each site and verified
 client address, then returns `429`. Forwarding-header spoofing cannot create a new window.
+
+A visit collector can send `timezone_role=context` with a nonempty `timezone` value.
+The traffic export retains the timezone. Location inference excludes it.
+Any other explicit role or a role without a timezone returns `400` with `{"error":"invalid_timezone_role"}`.
+
+The Locations response identifies local IP estimates with `source: "ip_geo"` and the data provider URL in `signal`.
+`country` contains the country code and `region` contains the first subdivision name when available.
+For this source, `city` is empty. Zero values for `latitude`, `longitude`, and `confidence` encode unavailable precision.
+CSV exports leave `location_confidence` empty for IP estimates. The `country` field in recent visits and the export uses a country code when resolved from trusted edge or IP data.
 
 LA Sentry ingest accepts JSON with `site_id`, `event_id`, `timestamp`, `platform`, `environment`, `release`, `level`,
 `message`, `exception_type`, `stacktrace`, `request`, `user_hash`, `tags`, and `extra`. Rotate the per-site token from
