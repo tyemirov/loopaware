@@ -6536,8 +6536,10 @@
         /** @typedef {{label: string, visit_count: number, unique_visitor_count: number}} LocationCounts */
         /** @typedef {{source: string, visit_count: number}} GeographySourceCount */
         /** @typedef {LocationCounts & {source: string, signal: string, country: string, region: string, city: string, latitude: number, longitude: number, confidence: number, source_counts?: GeographySourceCount[]}} LocationPoint */
+        /** @typedef {{country: string, region: string}} LocationArea */
+        /** @typedef {LocationPoint & {areas: LocationArea[]}} LocationEdgePoint */
         /** @typedef {LocationCounts & {country: string}} LocationCountryTotal */
-        /** @typedef {{locations: LocationPoint[], country_totals: LocationCountryTotal[], edge_points: LocationPoint[], uses_ip_geolocation: boolean}} LocationsReport */
+        /** @typedef {{locations: LocationPoint[], country_totals: LocationCountryTotal[], edge_points: LocationEdgePoint[], uses_ip_geolocation: boolean}} LocationsReport */
 
         function hasLocationCounts(entry) {
           return entry && typeof entry.label === 'string' && entry.label.length > 0
@@ -6567,7 +6569,11 @@
                 && [entry.signal, entry.country, entry.region, entry.city].every(function(value) { return typeof value === 'string'; })
                 && Number.isFinite(entry.latitude) && Math.abs(entry.latitude) <= 90
                 && Number.isFinite(entry.longitude) && Math.abs(entry.longitude) <= 180
-                && Number.isInteger(entry.confidence);
+                && Number.isInteger(entry.confidence)
+                && Array.isArray(entry.areas) && entry.areas.every(function(area) {
+                  return area && typeof area.country === 'string' && /^[A-Z]{2}$/.test(area.country)
+                    && typeof area.region === 'string';
+                });
             })) {
             throw new Error('Could not load the locations report. The response was invalid.');
           }
