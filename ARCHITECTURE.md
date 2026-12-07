@@ -87,7 +87,7 @@ implementation details:
 5. Attribution breakdown data is available at `GET /api/sites/:id/visits/attribution` (default top 10 values per dimension. Optional `limit` query parameter up to 50).
 6. Engagement data is available at `GET /api/sites/:id/visits/engagement` (default 30 days. Optional `days` query parameter when no `interval` is supplied).
 7. Device breakdown data is available at `GET /api/sites/:id/visits/devices`.
-8. Inferred visitor locations are available at `GET /api/sites/:id/visits/locations`. Edge geo is preferred when present, with timezone, locale, network, and unknown fallbacks plus confidence metadata.
+8. `GET /api/sites/:id/visits/locations` groups page views by country and verified first-level subdivision using trusted edge and local IP evidence. It returns ranked area and context rows, complete country totals, and a separate set of trusted edge coordinates. Each bucket deduplicates visitor IDs independently. The scheduled traffic report uses the same area aggregation.
 9. Operators can download filtered selected-site traffic rows from `GET /api/sites/:id/visits/export`.
 
 ## Current operator references
