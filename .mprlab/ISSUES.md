@@ -38,6 +38,13 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B187] (P1) {B143} Keep the mobile build workspace inside the captured artifact.
+  Gateway v9.3.27 rejected mobile preparation because the adapter created its workspace outside the captured source.
+  The adapter now creates an owned child directory under the captured `mobile/prepared` source. Gateway captures that source outside Git metadata, so Metro can index the stage.
+  The bundle and dependency compatibility checks supply isolated prepared inputs and keep temporary source out of the tracked tree.
+  The adapter regression reproduced the mismatch. All 14 staging cases, both production JavaScript bundles, the dependency compatibility check, prepared input verification, and Gateway v9.3.27's source-selection test passed.
+  Changed files include both copies of `record-store-preparation.mjs`, `tests/mobile/store-source.mjs`, `tests/mobile/store-bundles.mjs`, `mobile/scripts/glob-compatibility.test.mjs`, and this tracker.
+
 - [x] [B186] (P2) Select CalVer for the LoopAware application release.
   The selected manifest requested SemVer even though the application release policy requires CalVer.
   The manifest now selects CalVer. The configuration audit and all 30 pinned Gateway manifest and npm policy cases passed.
