@@ -59,6 +59,7 @@ for (const withCity of [false, true]) {
     const country = { label: 'United States', source: 'locale', signal: 'US', country: 'US', region: '', city: '', latitude: 39.8283, longitude: -98.5795, confidence: 35, visit_count: 8, unique_visitor_count: 4 };
     const locations = [country, { ...country, source: 'edge_geo', signal: 'edge:US', confidence: 84 },
       { ...country, label: 'San Francisco, California', source: 'edge_geo', signal: 'edge:US:CA:SF:no-coordinates', city: 'San Francisco', region: 'California', confidence: 84 },
+      { ...country, label: 'California, United States', source: 'ip_geo', signal: 'https://db-ip.com', region: 'California', latitude: 0, longitude: 0, confidence: 0 },
       ...(withCity ? [{ ...country, label: 'San Francisco', source: 'edge_geo', signal: 'edge:US:CA:San Francisco', city: 'San Francisco', latitude: 37.77, longitude: -122.42, confidence: 95 },
         { ...country, label: 'Edge coordinates', source: 'edge_geo', signal: 'edge:GB', latitude: 51.5, longitude: -0.12, confidence: 88 }] : [])];
     await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: { locations } }));
@@ -68,6 +69,8 @@ for (const withCity of [false, true]) {
     await expect(page.locator('#locations-map')).toContainText('Browser language region: United States');
     await expect(page.locator('#locations-map')).toContainText('Country only: United States');
     await expect(page.locator('#locations-map')).toContainText('Coordinates unavailable: San Francisco, California');
+    await expect(page.locator('#locations-map')).toContainText('California, United States · IP estimate · 4 unique visitors · 8 page views');
+    await expect(page.locator('#locations-map').getByRole('link', { name: 'IP geolocation by DB-IP' })).toHaveAttribute('href', 'https://db-ip.com');
     await expect(page.locator('#locations-map circle[data-location="United States"]')).toHaveCount(0);
     await expect(page.locator('#locations-map .traffic-map__marker')).toHaveCount(withCity ? 2 : 0);
     if (withCity) {
