@@ -34,7 +34,7 @@ export async function executeSigningTool(name, args, sourceEnvironment = process
  * @param {string} name
  */
 export async function repositorySigningFile(repositoryRoot, value, name) {
-    if (!value) throw new Error(`Signing requires ${name} in configs/.env.loopaware.`);
+    if (!value) throw new Error(`Signing requires ${name} in the manifest environment file.`);
     const root = await realpath(repositoryRoot);
     let path;
     try {
