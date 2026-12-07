@@ -11,8 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MarkoPoloResearchLab/loopaware/internal/ipgeo"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/model"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -57,6 +60,7 @@ const (
 	defaultLocationDistributionLimit = 10
 	maxLocationDistributionLimit     = 50
 	locationSourceEdgeGeo            = "edge_geo"
+	locationSourceIPGeo              = "ip_geo"
 	locationSourceTimezone           = "timezone"
 	locationSourceLocale             = "locale"
 	locationSourceNetwork            = "network"
@@ -177,16 +181,29 @@ type SiteStatisticsProvider interface {
 	DeviceBreakdownForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) (DeviceBreakdownStat, error)
 	LocationDistribution(ctx context.Context, siteID string, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error)
 	LocationDistributionForDays(ctx context.Context, siteID string, days int, limit int, sortOrder TrafficSort) ([]LocationDistributionStat, error)
+	ResolveVisitLocation(visit model.SiteVisit) (LocationDistributionStat, error)
 }
 
 // DatabaseSiteStatisticsProvider implements SiteStatisticsProvider using GORM.
 type DatabaseSiteStatisticsProvider struct {
-	database *gorm.DB
+	database      *gorm.DB
+	ipGeolocation *ipgeo.Database
 }
 
 // NewDatabaseSiteStatisticsProvider builds a statistics provider backed by the primary database.
 func NewDatabaseSiteStatisticsProvider(database *gorm.DB) *DatabaseSiteStatisticsProvider {
 	return &DatabaseSiteStatisticsProvider{database: database}
+}
+
+// WithIPGeolocation supplies the local snapshot before the provider begins serving reports.
+func (provider *DatabaseSiteStatisticsProvider) WithIPGeolocation(database *ipgeo.Database) *DatabaseSiteStatisticsProvider {
+	provider.ipGeolocation = database
+	return provider
+}
+
+// ResolveVisitLocation interprets the visit's recorded signals using the configured snapshot.
+func (provider *DatabaseSiteStatisticsProvider) ResolveVisitLocation(visit model.SiteVisit) (LocationDistributionStat, error) {
+	return inferVisitLocation(visitSignals(visit), provider.ipGeolocation)
 }
 
 // FeedbackCount returns the number of feedback messages for a site.
@@ -389,6 +406,11 @@ type LocationDistributionStat struct {
 	UniqueVisitorCount int64
 }
 
+// IsIPGeolocation identifies country and region estimates from the local database.
+func (location LocationDistributionStat) IsIPGeolocation() bool {
+	return location.Source == locationSourceIPGeo
+}
+
 type visitLocationSignals struct {
 	Timezone     string
 	Locale       string
@@ -401,31 +423,21 @@ type visitLocationSignals struct {
 	GeoLongitude float64
 }
 
-type visitLocationSignalCountRow struct {
-	VisitorID    string
-	Timezone     string
-	Locale       string
-	IP           string
-	GeoSource    string
-	GeoCountry   string
-	GeoRegion    string
-	GeoCity      string
-	GeoLatitude  float64
-	GeoLongitude float64
-	VisitCount   int64
-}
-
-func (row visitLocationSignalCountRow) signals() visitLocationSignals {
+func visitSignals(visit model.SiteVisit) visitLocationSignals {
+	timezone := visit.Timezone
+	if visit.TimezoneContextOnly {
+		timezone = ""
+	}
 	return visitLocationSignals{
-		Timezone:     row.Timezone,
-		Locale:       row.Locale,
-		IP:           row.IP,
-		GeoSource:    row.GeoSource,
-		GeoCountry:   row.GeoCountry,
-		GeoRegion:    row.GeoRegion,
-		GeoCity:      row.GeoCity,
-		GeoLatitude:  row.GeoLatitude,
-		GeoLongitude: row.GeoLongitude,
+		Timezone:     timezone,
+		Locale:       visit.Locale,
+		IP:           visit.IP,
+		GeoSource:    visit.GeoSource,
+		GeoCountry:   visit.GeoCountry,
+		GeoRegion:    visit.GeoRegion,
+		GeoCity:      visit.GeoCity,
+		GeoLatitude:  visit.GeoLatitude,
+		GeoLongitude: visit.GeoLongitude,
 	}
 }
 
@@ -1053,20 +1065,22 @@ func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context
 	}
 	normalizedLimit := normalizeLocationDistributionLimit(limit)
 
-	var rows []visitLocationSignalCountRow
-	query := provider.database.WithContext(ctx).
-		Model(&model.SiteVisit{}).
-		Select("timezone, locale, ip, geo_source, geo_country, geo_region, geo_city, geo_latitude, geo_longitude, visitor_id, COUNT(*) as visit_count").
-		Where("site_id = ? AND is_bot = ?", siteID, false)
-	if !startTime.IsZero() {
-		query = query.Where("occurred_at >= ?", startTime)
+	signalFields := []string{"visitor_id", "timezone", "timezone_context_only", "locale", "ip", "geo_source", "geo_country", "geo_region", "geo_city", "geo_latitude", "geo_longitude"}
+	groupColumns := make([]clause.Column, 0, len(signalFields))
+	projection := make([]clause.Expression, 0, len(signalFields)+1)
+	for _, name := range signalFields {
+		groupColumns = append(groupColumns, clause.Column{Name: name})
+		projection = append(projection, field.NewField("", name))
 	}
-	err := query.
-		Group("timezone, locale, ip, geo_source, geo_country, geo_region, geo_city, geo_latitude, geo_longitude, visitor_id").
-		Scan(&rows).Error
+	projection = append(projection, field.ALL.Count().As("visit_count"))
+	rows, err := detailedSiteVisits(ctx, provider.database, siteID, startTime).Clauses(
+		clause.Select{Expression: clause.CommaExpression{Exprs: projection}},
+		clause.GroupBy{Columns: groupColumns},
+	).Rows()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read location signals for site %s: %w", siteID, err)
 	}
+	defer rows.Close()
 
 	type locationDistributionAggregate struct {
 		stat            LocationDistributionStat
@@ -1074,20 +1088,30 @@ func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context
 	}
 	statsByKey := make(map[string]locationDistributionAggregate)
 	locationVisitors := make(bucketVisitorCounts)
-	for _, row := range rows {
-		if row.VisitCount <= 0 {
-			continue
+	for rows.Next() {
+		var group struct {
+			model.SiteVisit
+			VisitCount int64
 		}
-		location := inferVisitLocation(row.signals())
+		if err := provider.database.ScanRows(rows, &group); err != nil {
+			return nil, fmt.Errorf("scan location signals for site %s: %w", siteID, err)
+		}
+		location, err := provider.ResolveVisitLocation(group.SiteVisit)
+		if err != nil {
+			return nil, fmt.Errorf("resolve location for site %s: %w", siteID, err)
+		}
 		key := locationBucketKey(location)
-		locationVisitors.add(key, row.VisitorID)
+		locationVisitors.add(key, group.VisitorID)
 		current := statsByKey[key]
 		if current.stat.Label == "" {
 			current.stat = location
 		}
-		current.stat.VisitCount += row.VisitCount
-		current.confidenceTotal += int64(location.Confidence) * row.VisitCount
+		current.stat.VisitCount += group.VisitCount
+		current.confidenceTotal += int64(location.Confidence) * group.VisitCount
 		statsByKey[key] = current
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read location signals for site %s: %w", siteID, err)
 	}
 
 	stats := make([]LocationDistributionStat, 0, len(statsByKey))
@@ -1133,22 +1157,51 @@ func normalizeLocationDistributionLimit(limit int) int {
 	return limit
 }
 
-func inferVisitLocation(signals visitLocationSignals) LocationDistributionStat {
+func detailedSiteVisits(ctx context.Context, database *gorm.DB, siteID string, startTime time.Time) *gorm.DB {
+	query := database.WithContext(ctx).Model(&model.SiteVisit{}).
+		Where(clause.Eq{Column: clause.Column{Name: "site_id"}, Value: siteID}).
+		Where(clause.Eq{Column: clause.Column{Name: "is_bot"}, Value: false})
+	if !startTime.IsZero() {
+		query = query.Where(clause.Gte{Column: clause.Column{Name: "occurred_at"}, Value: startTime})
+	}
+	return query
+}
+
+func inferVisitLocation(signals visitLocationSignals, ipDatabase *ipgeo.Database) (LocationDistributionStat, error) {
 	edgeGeoLocation, edgeGeoOK := inferEdgeGeoLocation(signals)
+	if edgeGeoOK && (edgeGeoLocation.Region != "" || edgeGeoLocation.City != "" || edgeGeoLocation.Confidence >= locationConfidenceEdgeCoordinate) {
+		return edgeGeoLocation, nil
+	}
+	if ipDatabase != nil {
+		area, found, err := ipDatabase.Lookup(signals.IP)
+		if err != nil {
+			return LocationDistributionStat{}, err
+		}
+		if found && (!edgeGeoOK || (edgeGeoLocation.Country == area.CountryCode && area.Region != "")) {
+			label := area.CountryName
+			if area.Region != "" {
+				label = area.Region + ", " + label
+			}
+			return LocationDistributionStat{
+				Label: label, Source: locationSourceIPGeo, Signal: ipgeo.AttributionURL,
+				Country: area.CountryCode, Region: area.Region,
+			}, nil
+		}
+	}
 	if edgeGeoOK {
-		return edgeGeoLocation
+		return edgeGeoLocation, nil
 	}
 	timezoneLocation, timezoneOK := inferTimezoneLocation(signals)
 	if timezoneOK {
-		return timezoneLocation
+		return timezoneLocation, nil
 	}
 	localeLocation, localeOK := inferLocaleLocation(signals.Locale)
 	if localeOK {
-		return localeLocation
+		return localeLocation, nil
 	}
 	networkLocation, networkOK := inferNetworkLocation(signals.IP)
 	if networkOK {
-		return networkLocation
+		return networkLocation, nil
 	}
 	unknownSignal := locationUnknownSignal
 	if strings.TrimSpace(signals.Timezone) != "" {
@@ -1161,7 +1214,7 @@ func inferVisitLocation(signals visitLocationSignals) LocationDistributionStat {
 		Latitude:   -53,
 		Longitude:  152,
 		Confidence: locationConfidenceUnknown,
-	}
+	}, nil
 }
 
 func inferEdgeGeoLocation(signals visitLocationSignals) (LocationDistributionStat, bool) {
@@ -1205,7 +1258,7 @@ func inferEdgeGeoLocation(signals visitLocationSignals) (LocationDistributionSta
 	if hasCoordinates && city != "" {
 		confidence = locationConfidenceEdgeExact
 	}
-	if country != "" && country == normalizeLocaleRegion(signals.Locale) {
+	if country != "" && country == model.VisitLocaleRegion(signals.Locale) {
 		confidence += 2
 	}
 	if country != "" && country == locationTimezoneCountry(strings.TrimSpace(signals.Timezone)) {
@@ -1235,7 +1288,7 @@ func inferTimezoneLocation(signals visitLocationSignals) (LocationDistributionSt
 	}
 	country := locationTimezoneCountry(normalizedTimezone)
 	confidence := locationConfidenceTimezone
-	if country != "" && country == normalizeLocaleRegion(signals.Locale) {
+	if country != "" && country == model.VisitLocaleRegion(signals.Locale) {
 		confidence = locationConfidenceTimezoneAgree
 	}
 	if anchor, ok := locationTimezoneAnchors[normalizedTimezone]; ok {
@@ -1267,7 +1320,7 @@ func inferTimezoneLocation(signals visitLocationSignals) (LocationDistributionSt
 }
 
 func inferLocaleLocation(localeValue string) (LocationDistributionStat, bool) {
-	region := normalizeLocaleRegion(localeValue)
+	region := model.VisitLocaleRegion(localeValue)
 	if region == "" {
 		return LocationDistributionStat{}, false
 	}
@@ -1413,24 +1466,6 @@ func locationTimezoneCountry(timezoneValue string) string {
 	default:
 		return ""
 	}
-}
-
-func normalizeLocaleRegion(localeValue string) string {
-	primaryTag := strings.TrimSpace(strings.Split(strings.TrimSpace(localeValue), ",")[0])
-	primaryTag = strings.TrimSpace(strings.Split(primaryTag, ";")[0])
-	if primaryTag == "" {
-		return ""
-	}
-	parts := strings.FieldsFunc(primaryTag, func(character rune) bool {
-		return character == '-' || character == '_'
-	})
-	for _, part := range parts[1:] {
-		normalizedPart := strings.ToUpper(strings.TrimSpace(part))
-		if len(normalizedPart) == 2 || len(normalizedPart) == 3 {
-			return normalizedPart
-		}
-	}
-	return ""
 }
 
 func hashLocationSignal(signal string) int {

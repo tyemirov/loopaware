@@ -120,9 +120,11 @@ The traffic pixel records page visits per site and powers the dashboard Traffic 
 
 3. On load, `pixel.js` sends a request to `/public/visits` with the site ID and browser context.
    The context includes the URL, referrer, timezone, locale, viewport, screen resolution, and a persistent visitor ID from `localStorage`.
-   The server also stores the client IP and user agent with each detailed visit. The server accepts Cloudflare, Vercel, and CloudFront edge geo headers only when an explicitly trusted owned proxy overwrites them.
-   It then prefers that location signal over browser timezone and locale hints. The tracked deployments
-   reject caller-supplied edge geo metadata and use browser timezone or locale instead. Requests from origins outside the site’s `allowed_origin`
+   The server stores the client IP and user agent with each detailed visit. It accepts Cloudflare, Vercel, and CloudFront edge geo headers only when an explicitly trusted owned proxy overwrites them.
+   Reports prefer trusted edge geography, then country and region estimates from the local IP database.
+   When trusted edge geography supplies only a country, a matching IP estimate can add a region.
+   Browser timezone and locale remain available as weaker signals. A custom collector can send `timezone_role=context` with its `timezone` value to retain it as context only.
+   Requests from origins outside the site’s `allowed_origin`
    list are rejected. Traffic from known bot user-agent signatures is stored but excluded from default dashboard totals,
    top-page rankings, trends, attribution, engagement, devices, and locations.
 

@@ -452,6 +452,18 @@ func TestRunCommandReportsMissingConfiguration(testingT *testing.T) {
 	require.ErrorContains(testingT, runErr, "auth.session_secret")
 }
 
+func TestTrafficIdentityConfiguredIPDatabaseMustExist(testingT *testing.T) {
+	application := NewServerApplication()
+	config := strings.Replace(validServerConfigYAML(testPinguinAddress), "analytics:\n", "analytics:\n  ip_geolocation_database_path: geoip/missing.mmdb\n", 1)
+	configPath := writeServerConfig(testingT, config)
+	command, err := application.Command()
+	require.NoError(testingT, err)
+	require.NoError(testingT, command.Flags().Set(flagNameConfigFile, configPath))
+	err = application.runCommand(command, nil)
+	require.ErrorIs(testingT, err, os.ErrNotExist)
+	require.ErrorContains(testingT, err, filepath.Join(filepath.Dir(configPath), "geoip/missing.mmdb"))
+}
+
 func TestRunCommandRejectsArguments(testingT *testing.T) {
 	application := NewServerApplication()
 	command, commandErr := application.Command()

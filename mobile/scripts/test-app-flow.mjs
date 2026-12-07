@@ -124,6 +124,21 @@ await scenario("browser language alone has counts without a map", {
   assert.match(app.text(), /United States\s+Browser language region\s+8\s+12/);
 });
 
+for (const platform of /** @type {const} */ (["ios", "android"])) await scenario(`IP estimates list countries and regions on ${platform}`, {
+  initialSession: true, trafficProfile: "detailed", platform, locations: [
+    { ...locationPoints[0], label: "California, United States", source: "ip_geo", signal: "https://db-ip.com", country: "US", region: "California", latitude: 0, longitude: 0, confidence: 0 },
+    { ...locationPoints[0], label: "Japan", source: "ip_geo", signal: "https://db-ip.com", country: "JP", region: "", latitude: 0, longitude: 0, confidence: 0 },
+  ],
+}, async app => {
+  await app.press("Traffic");
+  assert.equal(app.locationMap(), null);
+  assert.match(app.text(), /California, United States\s+IP estimate · DB-IP\s+8\s+12/);
+  assert.match(app.text(), /Japan\s+IP estimate · DB-IP\s+8\s+12/);
+  await app.press("Select California, United States location, ip estimate · db-ip");
+  assert.match(app.text(), /Region inferred from public IP/);
+  assert.doesNotMatch(app.text(), /location confidence/);
+});
+
 const responsiveLocations = [
   { label: "Los Angeles", source: "edge_geo", signal: "city", city: "Los Angeles", region: "California", country: "US", latitude: 34.05, longitude: -118.24, confidence: 100, visit_count: 37, unique_visitor_count: 23 },
   { label: "San Francisco", source: "edge_geo", signal: "city", city: "San Francisco", region: "California", country: "US", latitude: 37.77, longitude: -122.42, confidence: 100, visit_count: 12, unique_visitor_count: 8 },

@@ -15,6 +15,6 @@ Devices:
 {{ end }}{{ else }}- No device data recorded.
 {{ end }}
 Locations:
-{{ if .Locations }}{{ range .Locations }}- {{ .Label }} ({{ .Source }}: {{ .Signal }}, confidence {{ .Confidence }}): {{ .VisitCount }} visit{{ if ne .VisitCount 1 }}s{{ end }}
+{{ if .Locations }}{{ range .Locations }}- {{ .Label }} ({{ if .IsIPGeolocation }}IP estimate from {{ .Signal }}{{ else }}{{ .Source }}: {{ .Signal }}, confidence {{ .Confidence }}{{ end }}): {{ .VisitCount }} visit{{ if ne .VisitCount 1 }}s{{ end }}
 {{ end }}{{ else }}- No location data recorded.
 {{ end }}{{ end }}

@@ -78,6 +78,10 @@ type recordingTrafficReportStatsProvider struct {
 	locationLimit          int
 }
 
+func (provider *recordingTrafficReportStatsProvider) ResolveVisitLocation(visit model.SiteVisit) (LocationDistributionStat, error) {
+	return inferVisitLocation(visitSignals(visit), nil)
+}
+
 func (provider *recordingTrafficReportStatsProvider) FeedbackCount(context.Context, string) (int64, error) {
 	return 0, nil
 }
@@ -703,6 +707,16 @@ func TestBuildTrafficReportEmailScopesDimensionsToReportWindow(testingT *testing
 	require.Contains(testingT, report.message, "- Los Angeles (timezone: America/Los_Angeles, confidence 45): 1 visit")
 	require.Contains(testingT, report.message, "- New York (timezone: America/New_York, confidence 45): 1 visit")
 	require.NotContains(testingT, report.message, "- UTC (timezone: UTC, confidence 45): 1 visit")
+}
+
+func TestTrafficIdentityIPGeolocationEmail(testingT *testing.T) {
+	stats := &recordingTrafficReportStatsProvider{locations: []LocationDistributionStat{
+		{Label: "California, United States", Source: locationSourceIPGeo, Signal: "https://db-ip.com", Country: "US", Region: "California", VisitCount: 2},
+	}}
+	report, err := buildTrafficReportEmail(context.Background(), stats, model.Site{ID: testTrafficReportSiteID, Name: testTrafficReportSiteName}, model.TrafficReportSchedule{Frequency: model.TrafficReportFrequencyDaily})
+	require.NoError(testingT, err)
+	require.Contains(testingT, report.message, "California, United States (IP estimate from https://db-ip.com): 2 visits")
+	require.NotContains(testingT, report.message, "confidence")
 }
 
 func TestTrafficReportSchedulerSendsDueSchedule(testingT *testing.T) {

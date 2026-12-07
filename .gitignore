@@ -5,6 +5,10 @@ tools/
 !/tools/testmonitor/
 /tools/testmonitor/*
 !/tools/testmonitor/main.go
+!/tools/ip-geolocation-snapshot/
+/tools/ip-geolocation-snapshot/*
+!/tools/ip-geolocation-snapshot/main.go
+!/tools/ip-geolocation-snapshot/main_test.go
 
 
 .idea/

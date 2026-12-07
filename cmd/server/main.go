@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/api"
+	"github.com/MarkoPoloResearchLab/loopaware/internal/ipgeo"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/notifications"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/serverconfig"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/storage"
@@ -175,6 +176,14 @@ func (application *ServerApplication) runCommand(command *cobra.Command, argumen
 	if serverConfigErr != nil {
 		return serverConfigErr
 	}
+	var ipGeolocation *ipgeo.Database
+	if serverConfig.IPGeolocationDatabasePath != "" {
+		var openErr error
+		ipGeolocation, openErr = ipgeo.Open(serverConfig.IPGeolocationDatabasePath)
+		if openErr != nil {
+			return openErr
+		}
+	}
 
 	logger, loggerErr := zap.NewProduction()
 	if loggerErr != nil {
@@ -264,7 +273,7 @@ func (application *ServerApplication) runCommand(command *cobra.Command, argumen
 	defer faviconManagerCancel()
 	faviconManager.Start(faviconManagerContext)
 	faviconManager.TriggerScheduledRefresh()
-	statsProvider := api.NewDatabaseSiteStatisticsProvider(database)
+	statsProvider := api.NewDatabaseSiteStatisticsProvider(database).WithIPGeolocation(ipGeolocation)
 	siteHandlers := api.NewSiteHandlers(database, logger, serverConfig.PublicBaseURL, faviconManager, statsProvider, feedbackBroadcaster)
 	trafficReportHandlers := api.NewTrafficReportHandlers(database, logger, statsProvider, trafficReportEmailSender, serverConfig.TrafficReportEmails)
 	siteHealthProber := api.NewHTTPHealthProber(nil)

@@ -38,6 +38,18 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [x] [B186] (P2) Select CalVer for the LoopAware application release.
+  The selected manifest requested SemVer even though the application release policy requires CalVer.
+  The manifest now selects CalVer. The configuration audit and all 30 pinned Gateway manifest and npm policy cases passed.
+  An isolated Gateway v9.3.27 inspection allocated CalVer with the previous SemVer tag present. The deployment guide records the rollout dependency for retained SemVer receipts.
+  Changed files include `.mprlab/deploy/resources.yml`, `docs/deployment.md`, and this tracker.
+
+- [x] [B185] (P2) Keep malformed locale hints from interrupting traffic reports.
+  A stored locale consisting of separators caused the visits statistics endpoint to return HTTP 500.
+  The collector normalizes valid locale hints, retains explicitly supplied locale regions, and leaves malformed hints empty. Statistics, locations, and CSV reports handle malformed stored values.
+  Focused traffic tests reproduced the failure and passed with the race detector. They also cover malformed query and header values, script and numeric region tags, and long valid locale hints.
+  Changed files include `go.mod`, `internal/model/visit.go`, `internal/api/visit_collector.go`, `internal/api/site_stats.go`, their tests, and this tracker.
+
 - [x] [B184] {I069} Name the mobile Statistics sort actions for screen readers.
   With VoiceOver hints disabled, the summary cards announce their metrics and totals without identifying the sort action.
   Include the sort action in each card's accessible name and keep the totals and active direction available to screen readers.
@@ -4042,6 +4054,12 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I071] (P2) Stream detailed traffic exports in bounded pages.
+  The export resolved every visit location before sending any CSV records. A focused HTTP test reproduced the delay.
+  The export reads up to 256 visits per page and starts sending rows while later lookups are pending. It releases SQLite before writing each page.
+  Focused race tests passed for 600 visits, timestamp ties, concurrent inserts, and lookup failures before and during the response. The interval export checks passed.
+  Changed files include `internal/api/admin.go`, `internal/api/middleware.go`, `internal/api/traffic_export_transport_test.go`, and this tracker.
+
 - [x] [I070] {F026} Use segmented date-range buttons in the web report preview.
   Show 1 day, 7 days, and 30 days as a single compact control. Check pointer and keyboard selection, the 30-day default, narrow layout, and preview updates through the browser.
   The existing dropdown failed the new browser expectation. All 12 report browser tests and the browser type check passed with the segmented control, including custom report selection, navigation, sort retention, and cancellation of an obsolete preview request.
@@ -5493,6 +5511,15 @@ Pull request delivery remains separate.
   - Remaining before closing M001: decide pagination or rollup strategy for unbounded message/subscriber/Sentry issue lists and all-row attribution/device scans, then capture before/after `EXPLAIN` evidence for each additional query rewrite.
 
 ## Features
+
+- [x] [F028] (P1) {B170,B178} Resolve visitor countries and regions from local IP data.
+  Report country and first-level region for eligible public IPs in detailed traffic, including stored visits.
+  Use a local, versioned database and show IP estimates with their source. Store optional context-only browser timezone on incoming visits.
+  Verify IPv4, IPv6, lookup misses, historical visits, report surfaces, and the packaged database.
+  The backend image includes the December 2026 DB-IP snapshot. Report-time lookup enriches stored public IPs and uses a matching IP region to supplement country-only trusted edge data. Reports retain grouped visit and distinct visitor counts. Browser timezones marked as context appear in traffic exports.
+  The historical and context-only HTTP regressions, scheduled email, configuration and container audits, ten browser parity cases, and 122 mobile app-flow cases passed. An isolated container started with the shipped snapshot. Independent review passed.
+  Final `make ci` passed with the repository-pinned Gateway v9.1.0, including the Go race suite and all 501 browser and API cases.
+  Changed files include the lookup and snapshot tools, visit collector and reports, API and dashboard clients, runtime config and Dockerfile, traffic documentation, and tests.
 
 - [x] [F027] {B182,F026} Sort the site rows in portfolio traffic reports.
   Sort by visits, unique visitors, or site name in either direction. Default to visits with the highest count first.

@@ -136,6 +136,10 @@ func (provider *failingStatsProvider) LocationDistributionForDays(context.Contex
 	return nil, provider.locationDistributionError
 }
 
+func (provider *failingStatsProvider) ResolveVisitLocation(model.SiteVisit) (api.LocationDistributionStat, error) {
+	return api.LocationDistributionStat{}, provider.locationDistributionError
+}
+
 func newSiteTestHarness(testingT *testing.T) siteTestHarness {
 	testingT.Helper()
 

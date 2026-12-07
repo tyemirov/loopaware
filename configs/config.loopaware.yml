@@ -1,6 +1,7 @@
 analytics:
   aggregate_retention_days: 90
   exclude_private_ips: true
+  ip_geolocation_database_path: geoip/dbip-country-region.mmdb
 
 server:
   address: "${APP_ADDR}"

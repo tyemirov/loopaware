@@ -147,8 +147,8 @@ Mobile bubble size shows unique visitors. Web bubble size shows page views.
 
 The selected traffic interval applies to the map and location counts.
 
-On mobile, the table ranks mapped locations by unique visitors, then by page views.
-Select a row or bubble to highlight both and show the location source and confidence beneath the row counts.
+On mobile, the table ranks locations by unique visitors, then by page views.
+Select a row to show the location source and available confidence beneath its counts. A row with a map point also highlights its bubble.
 Tap the selected row again to collapse its details. Traffic without a map point appears at the bottom of the table.
 The map fits the available width up to 720 points. Location selection remains after rotation.
 
@@ -176,9 +176,9 @@ Web and email reports keep their current page-view ranking.
 
 ## Location map signals
 
-Browser language regions and country-only signals appear as counts below the map.
-These signals do not produce map points.
-Unknown and local network signals also appear below the map.
+Countries and regions estimated from public IPs appear as counts. Reports use the current local database for recent and historical visits with usable public IPs. The estimate reflects the visitor's connection and may describe a VPN, mobile carrier, or corporate network. [IP geolocation by DB-IP](https://db-ip.com)
+
+Browser language regions, country-only edge signals, unknown locations, and local networks also appear as counts.
 
 Timezone points are estimates. Edge coordinates require a confidence value of at least 88.
 Country-only edge signals have confidence values from 80 through 84.

@@ -235,5 +235,9 @@ func RequestRecovery(logger *zap.Logger) gin.HandlerFunc {
 			return
 		}
 		standard(context)
+		if failure := context.Errors.Last(); failure != nil && failure.Err == http.ErrAbortHandler {
+			// Let net/http interrupt a partially written response after Gin's recovery returns.
+			panic(http.ErrAbortHandler)
+		}
 	}
 }

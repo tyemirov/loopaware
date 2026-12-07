@@ -25,6 +25,9 @@ const (
 	visitQueryScreenResolution = "screen_resolution"
 	visitQueryViewport         = "viewport"
 	visitQueryTimezone         = "timezone"
+	visitQueryTimezoneRole     = "timezone_role"
+	visitTimezoneRoleContext   = "context"
+	visitInvalidTimezoneRole   = "invalid_timezone_role"
 	visitQueryLocale           = "locale"
 	visitQueryPageTitle        = "page_title"
 	visitGeoSourceCloudflare   = "cloudflare"
@@ -59,7 +62,7 @@ func (h *PublicHandlers) CollectVisit(context *gin.Context) {
 	}
 
 	var site model.Site
-	if err := h.database.First(&site, "id = ?", siteID).Error; err != nil {
+	if err := h.database.First(&site, &model.Site{ID: siteID}).Error; err != nil {
 		context.String(http.StatusNotFound, "/* unknown site */")
 		return
 	}
@@ -85,6 +88,12 @@ func (h *PublicHandlers) CollectVisit(context *gin.Context) {
 	if rawURL == "" {
 		rawURL = queryReferrer
 	}
+	timezone := strings.TrimSpace(context.Query(visitQueryTimezone))
+	timezoneRole, hasTimezoneRole := context.GetQuery(visitQueryTimezoneRole)
+	if hasTimezoneRole && (timezoneRole != visitTimezoneRoleContext || timezone == "") {
+		context.JSON(http.StatusBadRequest, gin.H{jsonKeyError: visitInvalidTimezoneRole})
+		return
+	}
 	clientIP := context.ClientIP()
 	clientAddress, addressErr := netip.ParseAddr(clientIP)
 	if addressErr != nil {
@@ -104,29 +113,30 @@ func (h *PublicHandlers) CollectVisit(context *gin.Context) {
 	userAgentValue := context.Request.UserAgent()
 	localeValue := strings.TrimSpace(context.Query(visitQueryLocale))
 	if localeValue == "" {
-		localeValue = primaryAcceptedLanguage(context.GetHeader("Accept-Language"))
+		localeValue = context.GetHeader("Accept-Language")
 	}
 	edgeGeo := readVisitEdgeGeo(context)
 	input := model.SiteVisitInput{
-		SiteID:           site.ID,
-		URL:              rawURL,
-		VisitorID:        visitorID,
-		IP:               clientIP,
-		UserAgent:        userAgentValue,
-		Referrer:         referrerValue,
-		IsBot:            isLikelyBotUserAgent(userAgentValue),
-		ScreenResolution: strings.TrimSpace(context.Query(visitQueryScreenResolution)),
-		Viewport:         strings.TrimSpace(context.Query(visitQueryViewport)),
-		Timezone:         strings.TrimSpace(context.Query(visitQueryTimezone)),
-		Locale:           localeValue,
-		GeoSource:        edgeGeo.Source,
-		GeoCountry:       edgeGeo.Country,
-		GeoRegion:        edgeGeo.Region,
-		GeoCity:          edgeGeo.City,
-		GeoLatitude:      edgeGeo.Latitude,
-		GeoLongitude:     edgeGeo.Longitude,
-		PageTitle:        strings.TrimSpace(context.Query(visitQueryPageTitle)),
-		Occurred:         time.Now().UTC(),
+		SiteID:              site.ID,
+		URL:                 rawURL,
+		VisitorID:           visitorID,
+		IP:                  clientIP,
+		UserAgent:           userAgentValue,
+		Referrer:            referrerValue,
+		IsBot:               isLikelyBotUserAgent(userAgentValue),
+		ScreenResolution:    strings.TrimSpace(context.Query(visitQueryScreenResolution)),
+		Viewport:            strings.TrimSpace(context.Query(visitQueryViewport)),
+		Timezone:            timezone,
+		TimezoneContextOnly: hasTimezoneRole,
+		Locale:              localeValue,
+		GeoSource:           edgeGeo.Source,
+		GeoCountry:          edgeGeo.Country,
+		GeoRegion:           edgeGeo.Region,
+		GeoCity:             edgeGeo.City,
+		GeoLatitude:         edgeGeo.Latitude,
+		GeoLongitude:        edgeGeo.Longitude,
+		PageTitle:           strings.TrimSpace(context.Query(visitQueryPageTitle)),
+		Occurred:            time.Now().UTC(),
 	}
 
 	visit, err := model.NewSiteVisit(input)
@@ -313,17 +323,4 @@ func isLikelyBotUserAgent(userAgentValue string) bool {
 		}
 	}
 	return false
-}
-
-func primaryAcceptedLanguage(rawHeader string) string {
-	parts := strings.Split(rawHeader, ",")
-	if len(parts) == 0 {
-		return ""
-	}
-	primary := strings.TrimSpace(parts[0])
-	if primary == "" {
-		return ""
-	}
-	languageTag := strings.TrimSpace(strings.Split(primary, ";")[0])
-	return languageTag
 }

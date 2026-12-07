@@ -19,6 +19,12 @@ Confirm publication and deployment from their operation results.
 LoopAware declares its complete production shape in `.mprlab/deploy/resources.yml`. That permanent versionless manifest is the only tracked production lifecycle declaration. It declares backend services, retained data, runtime endpoints, public routing, and GitHub Pages delivery.
 It also declares the React Native package, native mobile artifacts, and private input references.
 
+Gateway assigns a CalVer release version, which the bundled npm package also uses. The native store versions follow the platform settings below.
+
+Before the first CalVer release, use Gateway's `app-plan-release` on the clean default branch with its retained release state.
+Gateway v9.3.27 rejects the transition when it finds a retained SemVer receipt.
+Use a Gateway runtime that preserves that history and successfully plans the CalVer release before preparing artifacts.
+
 Run the complete lifecycle from this repository:
 
 ```bash
@@ -46,6 +52,11 @@ The API trusts forwarded client addresses from the owned `mprlab-runtime` networ
 Keep `TRUSTED_PROXY_CIDR` in the selected manifest aligned with that network when its subnet changes.
 Caddy replaces incoming forwarding headers under its [default reverse proxy policy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults).
 The ingress `access.trusted_networks` list controls rate-limit exemptions; it does not configure the API's proxy trust.
+
+The backend image includes the [versioned IP geolocation database](../configs/geoip/README.md).
+Reports apply that database to public IPs already stored with detailed visits, including visits recorded before this feature.
+Refresh the snapshot before building an image with a new dataset. Activate this LoopAware backend before deploying collectors that use `timezone_role=context`.
+Older native builds can show a 0% placeholder in the details of an IP estimate. The updated app shows the source and available geographic detail.
 
 On startup, a transactional one-time migration marks historical HeadlessChrome, Google-InspectionTool, and
 Chrome-Lighthouse visits as automated. The `browser_audit_visits_migrated` log records the committed changed-row count.

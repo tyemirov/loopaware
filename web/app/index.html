@@ -6344,6 +6344,8 @@
 
         // Edge coordinates start at 88; country anchors have confidence from 80 through 84.
         var minimumEdgeCoordinateConfidence = 88;
+        var ipGeolocationSource = 'ip_geo';
+        var ipGeolocationAttributionURL = 'https://db-ip.com';
 
         function mappedLocation(location) {
           return (location.source === 'timezone' || (location.source === 'edge_geo' && location.confidence >= minimumEdgeCoordinateConfidence))
@@ -6371,10 +6373,24 @@
           unlocated.forEach(function(entry) {
             var summary = document.createElement('p');
             summary.className = 'text-muted small px-2 mb-2';
+            if (entry.source === ipGeolocationSource) {
+              summary.textContent = entry.label + ' · IP estimate · ' + entry.unique_visitor_count + ' unique visitors · ' + entry.visit_count + ' page views';
+              summaries.appendChild(summary);
+              return;
+            }
             var label = entry.source === 'locale' ? 'Browser language region:' : entry.source === 'edge_geo' ? (entry.city || entry.region ? 'Coordinates unavailable:' : 'Country only:') : 'Location unavailable';
             summary.textContent = label + ' ' + entry.label + ' ' + entry.unique_visitor_count + ' unique visitors ' + entry.visit_count + ' page views';
             summaries.appendChild(summary);
           });
+          if (unlocated.some(function(entry) { return entry.source === ipGeolocationSource; })) {
+            var attribution = document.createElement('a');
+            attribution.className = 'd-inline-block small px-2 mb-2';
+            attribution.href = ipGeolocationAttributionURL;
+            attribution.target = '_blank';
+            attribution.rel = 'noopener noreferrer';
+            attribution.textContent = 'IP geolocation by DB-IP';
+            summaries.appendChild(attribution);
+          }
           if (items.length === 0 || maximum <= 0) {
             locationsMap.appendChild(summaries);
             return;

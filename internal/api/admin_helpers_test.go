@@ -44,6 +44,10 @@ type stubStatsProvider struct {
 	uniqueVisitorCountError error
 }
 
+func (provider *stubStatsProvider) ResolveVisitLocation(visit model.SiteVisit) (LocationDistributionStat, error) {
+	return inferVisitLocation(visitSignals(visit), nil)
+}
+
 func (provider *stubStatsProvider) FeedbackCount(context.Context, string) (int64, error) {
 	return provider.feedbackCountValue, provider.feedbackCountError
 }

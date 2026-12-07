@@ -17,6 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/model"
 	"github.com/MarkoPoloResearchLab/loopaware/internal/storage"
@@ -92,6 +94,7 @@ const (
 	deviceBreakdownMaxLimit          = 50
 	locationDistributionDefaultLimit = 10
 	locationDistributionMaxLimit     = 50
+	trafficExportPageSize            = 256
 	defaultSSEHeartbeatInterval      = 30 * time.Second
 	sseHeartbeatFrame                = ": heartbeat\n\n"
 	siteAccessRoleAdmin              = "admin"
@@ -1653,23 +1656,22 @@ func (handlers *SiteHandlers) recentVisits(ctx context.Context, siteID string, l
 		limit = 5
 	}
 	var visits []model.SiteVisit
-	query := handlers.database.
-		WithContext(ctx).
-		Where("site_id = ? AND is_bot = ?", siteID, false).
-		Order("occurred_at desc")
-	if !startTime.IsZero() {
-		query = query.Where("occurred_at >= ?", startTime)
-	}
+	query := detailedSiteVisits(ctx, handlers.database, siteID, startTime).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "occurred_at"}, Desc: true})
 	if err := query.Limit(limit).Find(&visits).Error; err != nil {
 		return nil, err
 	}
 	entries := make([]VisitLogEntry, 0, len(visits))
 	for _, visit := range visits {
+		location, err := handlers.statsProvider.ResolveVisitLocation(visit)
+		if err != nil {
+			return nil, fmt.Errorf("resolve recent visit location for site %s: %w", siteID, err)
+		}
 		entries = append(entries, VisitLogEntry{
 			URL:        visit.URL,
 			Path:       visit.Path,
 			IP:         visit.IP,
-			Country:    classifyVisitCountry(visit.IP),
+			Country:    visitCountry(location, visit.IP),
 			Browser:    classifyVisitBrowser(visit.UserAgent),
 			UserAgent:  visit.UserAgent,
 			Referrer:   visit.Referrer,
@@ -1678,6 +1680,13 @@ func (handlers *SiteHandlers) recentVisits(ctx context.Context, siteID string, l
 		})
 	}
 	return entries, nil
+}
+
+func visitCountry(location LocationDistributionStat, ipAddress string) string {
+	if location.IsIPGeolocation() || (location.Source == locationSourceEdgeGeo && location.Country != "") {
+		return location.Country
+	}
+	return classifyVisitCountry(ipAddress)
 }
 
 func classifyVisitBrowser(userAgent string) string {
@@ -1790,84 +1799,139 @@ func (handlers *SiteHandlers) ExportSubscribers(context *gin.Context) {
 	csvWriter.Flush()
 }
 
-func (handlers *SiteHandlers) ExportTraffic(context *gin.Context) {
-	site, _, ok := handlers.resolveAuthorizedSite(context)
+func (handlers *SiteHandlers) ExportTraffic(request *gin.Context) {
+	site, _, ok := handlers.resolveAuthorizedSite(request)
 	if !ok {
 		return
 	}
 	if site.TrafficProfile == model.TrafficProfileAggregate {
-		handlers.aggregateExport(context, site)
+		handlers.aggregateExport(request, site)
 		return
 	}
 
-	interval, intervalErr := parseTrafficInterval(context.Query("interval"))
+	interval, intervalErr := parseTrafficInterval(request.Query("interval"))
 	if intervalErr != nil {
-		context.JSON(http.StatusBadRequest, gin.H{jsonKeyError: errorValueInvalidInterval})
+		request.JSON(http.StatusBadRequest, gin.H{jsonKeyError: errorValueInvalidInterval})
 		return
 	}
 
-	var visits []model.SiteVisit
-	query := handlers.database.
-		WithContext(context.Request.Context()).
-		Where("site_id = ? AND is_bot = ?", site.ID, false).
-		Order("occurred_at desc")
-	if startTime := interval.StartTime(); !startTime.IsZero() {
-		query = query.Where("occurred_at >= ?", startTime)
-	}
-	if err := query.Find(&visits).Error; err != nil {
-		context.JSON(http.StatusInternalServerError, gin.H{jsonKeyError: errorValueQueryFailed})
+	err := handlers.writeTrafficCSV(request, site.ID, interval)
+	if err == nil {
 		return
 	}
+	responseStarted := request.Writer.Written()
+	if request.Request.Context().Err() == nil {
+		handlers.logger.Error("traffic_export_failed", zap.String("site_id", site.ID), zap.Bool("response_started", responseStarted))
+	}
+	if responseStarted {
+		_ = request.Error(http.ErrAbortHandler)
+		request.Abort()
+		return
+	}
+	request.Header("Content-Type", "")
+	request.Header("Content-Disposition", "")
+	request.JSON(http.StatusInternalServerError, gin.H{jsonKeyError: errorValueQueryFailed})
+}
 
-	context.Header("Content-Type", "text/csv")
-	context.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="traffic-%s-%s.csv"`, site.ID, interval.Value()))
+func (handlers *SiteHandlers) writeTrafficCSV(request *gin.Context, siteID string, interval trafficInterval) error {
+	request.Header("Content-Type", "text/csv")
+	request.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="traffic-%s-%s.csv"`, siteID, interval.Value()))
+	csvWriter := csv.NewWriter(request.Writer)
+	header := []string{"occurred_at", "url", "path", "page_title", "visitor_id", "referrer", "ip", "country", "browser", "user_agent", "screen_resolution", "viewport", "timezone_signal", "locale_signal", "edge_geo_source", "edge_geo_country", "edge_geo_region", "edge_geo_city", "edge_geo_latitude", "edge_geo_longitude", "inferred_location", "location_country", "location_region", "location_city", "location_source", "location_signal", "location_confidence"}
+	if err := csvWriter.Write(header); err != nil {
+		return fmt.Errorf("write traffic CSV header: %w", err)
+	}
 
-	csvWriter := csv.NewWriter(context.Writer)
-	_ = csvWriter.Write([]string{"occurred_at", "url", "path", "page_title", "visitor_id", "referrer", "ip", "country", "browser", "user_agent", "screen_resolution", "viewport", "timezone_signal", "locale_signal", "edge_geo_source", "edge_geo_country", "edge_geo_region", "edge_geo_city", "edge_geo_latitude", "edge_geo_longitude", "inferred_location", "location_country", "location_region", "location_city", "location_source", "location_signal", "location_confidence"})
-	for _, visit := range visits {
-		location := inferVisitLocation(visitLocationSignals{
-			Timezone:     visit.Timezone,
-			Locale:       visit.Locale,
-			IP:           visit.IP,
-			GeoSource:    visit.GeoSource,
-			GeoCountry:   visit.GeoCountry,
-			GeoRegion:    visit.GeoRegion,
-			GeoCity:      visit.GeoCity,
-			GeoLatitude:  visit.GeoLatitude,
-			GeoLongitude: visit.GeoLongitude,
-		})
-		record := []string{
-			visit.OccurredAt.UTC().Format(time.RFC3339),
-			sanitizeCSVCell(visit.URL),
-			sanitizeCSVCell(visit.Path),
-			sanitizeCSVCell(visit.PageTitle),
-			sanitizeCSVCell(visit.VisitorID),
-			sanitizeCSVCell(visit.Referrer),
-			sanitizeCSVCell(visit.IP),
-			sanitizeCSVCell(classifyVisitCountry(visit.IP)),
-			sanitizeCSVCell(classifyVisitBrowser(visit.UserAgent)),
-			sanitizeCSVCell(visit.UserAgent),
-			sanitizeCSVCell(visit.ScreenResolution),
-			sanitizeCSVCell(visit.Viewport),
-			sanitizeCSVCell(visit.Timezone),
-			sanitizeCSVCell(visit.Locale),
-			sanitizeCSVCell(visit.GeoSource),
-			sanitizeCSVCell(visit.GeoCountry),
-			sanitizeCSVCell(visit.GeoRegion),
-			sanitizeCSVCell(visit.GeoCity),
-			strconv.FormatFloat(visit.GeoLatitude, 'f', -1, 64),
-			strconv.FormatFloat(visit.GeoLongitude, 'f', -1, 64),
-			sanitizeCSVCell(location.Label),
-			sanitizeCSVCell(location.Country),
-			sanitizeCSVCell(location.Region),
-			sanitizeCSVCell(location.City),
-			sanitizeCSVCell(location.Source),
-			sanitizeCSVCell(location.Signal),
-			strconv.Itoa(location.Confidence),
+	requestContext := request.Request.Context()
+	startTime := interval.StartTime()
+	database := handlers.database.Session(&gorm.Session{Logger: gormlogger.Discard})
+	occurredColumn := clause.Column{Name: "occurred_at"}
+	order := clause.OrderBy{Columns: []clause.OrderByColumn{
+		{Column: occurredColumn, Desc: true},
+		{Column: clause.PrimaryColumn, Desc: true},
+	}}
+	var cursor *model.SiteVisit
+	for {
+		query := detailedSiteVisits(requestContext, database, siteID, startTime).Order(order).Limit(trafficExportPageSize)
+		if cursor != nil {
+			query = query.Where(clause.Lte{Column: occurredColumn, Value: cursor.OccurredAt}).
+				Where(clause.Or(
+					clause.Lt{Column: occurredColumn, Value: cursor.OccurredAt},
+					clause.Lt{Column: clause.PrimaryColumn, Value: cursor.ID},
+				))
 		}
-		_ = csvWriter.Write(record)
+		// Complete the database read before performing lookups or waiting on the client.
+		var visits []model.SiteVisit
+		if err := query.Find(&visits).Error; err != nil {
+			return fmt.Errorf("read traffic export page: %w", err)
+		}
+		for index, visit := range visits {
+			if err := requestContext.Err(); err != nil {
+				return err
+			}
+			location, err := handlers.statsProvider.ResolveVisitLocation(visit)
+			if err != nil {
+				return fmt.Errorf("resolve traffic export location: %w", err)
+			}
+			if err := csvWriter.Write(trafficCSVRecord(visit, location)); err != nil {
+				return fmt.Errorf("write traffic CSV record: %w", err)
+			}
+			if cursor == nil && index == 0 {
+				csvWriter.Flush()
+				if err := csvWriter.Error(); err != nil {
+					return fmt.Errorf("flush traffic CSV: %w", err)
+				}
+				request.Writer.Flush()
+			}
+		}
+		if len(visits) < trafficExportPageSize {
+			break
+		}
+		lastVisit := visits[len(visits)-1]
+		cursor = &lastVisit
 	}
+
 	csvWriter.Flush()
+	if err := csvWriter.Error(); err != nil {
+		return fmt.Errorf("flush traffic CSV: %w", err)
+	}
+	return nil
+}
+
+func trafficCSVRecord(visit model.SiteVisit, location LocationDistributionStat) []string {
+	confidence := ""
+	if !location.IsIPGeolocation() {
+		confidence = strconv.Itoa(location.Confidence)
+	}
+	return []string{
+		visit.OccurredAt.UTC().Format(time.RFC3339),
+		sanitizeCSVCell(visit.URL),
+		sanitizeCSVCell(visit.Path),
+		sanitizeCSVCell(visit.PageTitle),
+		sanitizeCSVCell(visit.VisitorID),
+		sanitizeCSVCell(visit.Referrer),
+		sanitizeCSVCell(visit.IP),
+		sanitizeCSVCell(visitCountry(location, visit.IP)),
+		sanitizeCSVCell(classifyVisitBrowser(visit.UserAgent)),
+		sanitizeCSVCell(visit.UserAgent),
+		sanitizeCSVCell(visit.ScreenResolution),
+		sanitizeCSVCell(visit.Viewport),
+		sanitizeCSVCell(visit.Timezone),
+		sanitizeCSVCell(visit.Locale),
+		sanitizeCSVCell(visit.GeoSource),
+		sanitizeCSVCell(visit.GeoCountry),
+		sanitizeCSVCell(visit.GeoRegion),
+		sanitizeCSVCell(visit.GeoCity),
+		strconv.FormatFloat(visit.GeoLatitude, 'f', -1, 64),
+		strconv.FormatFloat(visit.GeoLongitude, 'f', -1, 64),
+		sanitizeCSVCell(location.Label),
+		sanitizeCSVCell(location.Country),
+		sanitizeCSVCell(location.Region),
+		sanitizeCSVCell(location.City),
+		sanitizeCSVCell(location.Source),
+		sanitizeCSVCell(location.Signal),
+		confidence,
+	}
 }
 
 func sanitizeCSVCell(value string) string {

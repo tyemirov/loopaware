@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 
 	sharedruntimeconfig "github.com/tyemirov/utils/runtimeconfig"
@@ -28,6 +29,7 @@ var (
 type Config struct {
 	AggregateRetentionDays    int
 	ExcludePrivateVisitIPs    bool
+	IPGeolocationDatabasePath string
 	ApplicationAddress        string
 	DatabaseDriverName        string
 	DatabaseDataSourceName    string
@@ -61,8 +63,9 @@ type Document struct {
 
 // Analytics declares traffic collection and aggregate data retention policy.
 type Analytics struct {
-	RetentionDays     int   `yaml:"aggregate_retention_days"`
-	ExcludePrivateIPs *bool `yaml:"exclude_private_ips"`
+	RetentionDays             int    `yaml:"aggregate_retention_days"`
+	ExcludePrivateIPs         *bool  `yaml:"exclude_private_ips"`
+	IPGeolocationDatabasePath string `yaml:"ip_geolocation_database_path"`
 }
 
 // Server holds HTTP runtime settings.
@@ -175,6 +178,12 @@ func NewConfig(configFilePath string, document Document) (Config, error) {
 	}
 	config.TrustedProxyCIDRs = trustedProxyCIDRs
 	config.TrustedEdgeGeoProxyCIDRs = trustedEdgeGeoProxyCIDRs
+	if databasePath := strings.TrimSpace(document.Analytics.IPGeolocationDatabasePath); databasePath != "" {
+		if !filepath.IsAbs(databasePath) {
+			databasePath = filepath.Join(filepath.Dir(config.ConfigFilePath), databasePath)
+		}
+		config.IPGeolocationDatabasePath = databasePath
+	}
 	return config, nil
 }
 
