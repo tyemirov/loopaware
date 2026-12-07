@@ -143,12 +143,12 @@ Aggregate sites show daily request counts. Their unique visitor, engagement, dev
 
 Web and mobile use the same Natural Earth world geography and equirectangular projection.
 Country shading shows all geographic page views in the selected interval, including areas outside the ranked list.
-Point bubbles show coordinates supplied by the trusted edge. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views.
+Point bubbles group visits with the same trusted edge coordinates. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views.
 Countries without an outline appear with their counts.
 
 The ranked rows group compatible country and region evidence, with page views listed for each source.
-On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight a point when available.
-Tap the selected area again to collapse its details. Browser and network context appears below the geographic rows.
+On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight an associated point when available. Selecting a point that belongs to several areas expands the highest-ranked associated row in the table.
+Tap the selected area again to collapse its details. Browser and network context appears below the geographic rows. Trusted points with an unresolved country have their own context row.
 The mobile map fits the available width up to 720 points. Location selection remains after rotation.
 
 Each area, country, and site total counts distinct visitor IDs independently. A visitor can appear in several areas over time. Visits without an ID add page views.

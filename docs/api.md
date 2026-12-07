@@ -115,9 +115,9 @@ Any other explicit role or a role without a timezone returns `400` with `{"error
 
 The Locations response contains three arrays and a report-wide attribution flag.
 
-- `locations` contains ranked area and context rows. Each geographic row uses an ISO alpha-2 country code and the verified first-level subdivision name when available. Edge and IP evidence for the same area share a row. `source` indicates `edge_geo`, `ip_geo`, or `mixed_geo`. `source_counts` gives page views per evidence source. Browser time zone and language appear as context rows. Area and context rows have zero `latitude` and `longitude`.
+- `locations` contains ranked area and context rows. Each geographic row uses an ISO alpha-2 country code and the verified first-level subdivision name when available. Edge and IP evidence for the same area share a row. `source` indicates `edge_geo`, `ip_geo`, or `mixed_geo`. `source_counts` gives page views per evidence source. Browser time zone and language appear as context rows. Trusted coordinates without a resolved country contribute to a separate context row with the signal `edge_country_unresolved`. Area and context rows have zero `latitude` and `longitude`.
 - `country_totals` contains all resolved countries in the interval, ordered by page views. This array includes rows that fall outside the `locations` limit.
-- `edge_points` contains up to 10 ranked points with coordinates supplied by the trusted edge. The point limit applies independently of the `locations` limit.
+- `edge_points` contains up to 10 ranked points with coordinates supplied by the trusted edge. Visits at identical coordinates share a point. Its label and signal describe a representative trusted observation. Each point has an `areas` array of distinct `country` and `region` pairs that counted its visits. The array includes areas outside the `locations` limit and is empty when no area resolved. The point limit applies independently of the `locations` limit.
 - `uses_ip_geolocation` is true if the selected traffic used DB-IP. Consumers display the [DB-IP attribution](https://db-ip.com) even when the limited area list omits those visits.
 
 Page views include events without a visitor ID. Each unique visitor count deduplicates nonempty visitor IDs within its own row, country, point, or site. One ID may appear in several areas during the interval.
@@ -140,7 +140,7 @@ The API applies the selected order before limiting ranked rows and points.
 Unique counts exclude empty visitor identifiers and use the final normalized bucket.
 Page views include visits without a visitor identifier.
 
-Equal unique counts use the canonical bucket key in ascending order. Locations ranks equal unique counts by page views first.
+Equal unique counts use the canonical bucket key in ascending order. Locations ranks equal unique counts by page views before applying the canonical bucket order.
 The site, interval, and bot filters apply to both metrics.
 A visitor can appear in multiple buckets or dates. These unique counts are not additive.
 
