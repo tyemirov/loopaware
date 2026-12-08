@@ -139,7 +139,8 @@ func buildSnapshot(source *maxminddb.Reader, output io.Writer) error {
 		// A city point needs both its name and coordinates. Partial city data keeps only the area.
 		city := strings.TrimSpace(location.City.Names.English)
 		if city != "" && location.Location != nil {
-			if math.Abs(location.Location.Latitude) > 90 || math.Abs(location.Location.Longitude) > 180 {
+			// The positive range test also rejects NaN.
+			if !(math.Abs(location.Location.Latitude) <= 90 && math.Abs(location.Location.Longitude) <= 180) {
 				return fmt.Errorf("source prefix %s has invalid city coordinates", result.Prefix())
 			}
 			record["city"] = mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String(city)}}

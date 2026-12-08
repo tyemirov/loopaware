@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -141,21 +142,23 @@ func TestTrafficIdentityGeolocationSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, snapshot.Bytes(), generated.Bytes())
 
-	invalid, err := mmdbwriter.New(mmdbwriter.Options{DatabaseType: "DBIP-City-Lite", IPVersion: 6})
-	require.NoError(t, err)
-	_, invalidNetwork, err := net.ParseCIDR("8.8.4.0/24")
-	require.NoError(t, err)
-	require.NoError(t, invalid.Insert(invalidNetwork, mmdbtype.Map{
-		"country":  mmdbtype.Map{"iso_code": mmdbtype.String("US"), "names": mmdbtype.Map{"en": mmdbtype.String("United States")}},
-		"city":     mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String("Nowhere")}},
-		"location": mmdbtype.Map{"latitude": mmdbtype.Float64(91), "longitude": mmdbtype.Float64(0)},
-	}))
-	var invalidRaw bytes.Buffer
-	_, err = invalid.WriteTo(&invalidRaw)
-	require.NoError(t, err)
-	invalidReader, err := maxminddb.OpenBytes(invalidRaw.Bytes())
-	require.NoError(t, err)
-	require.ErrorContains(t, buildSnapshot(invalidReader, io.Discard), "invalid city coordinates")
+	for _, coordinates := range [][2]float64{{91, 0}, {0, -181}, {math.NaN(), 0}, {0, math.NaN()}} {
+		invalid, err := mmdbwriter.New(mmdbwriter.Options{DatabaseType: "DBIP-City-Lite", IPVersion: 6})
+		require.NoError(t, err)
+		_, invalidNetwork, err := net.ParseCIDR("8.8.4.0/24")
+		require.NoError(t, err)
+		require.NoError(t, invalid.Insert(invalidNetwork, mmdbtype.Map{
+			"country":  mmdbtype.Map{"iso_code": mmdbtype.String("US"), "names": mmdbtype.Map{"en": mmdbtype.String("United States")}},
+			"city":     mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String("Nowhere")}},
+			"location": mmdbtype.Map{"latitude": mmdbtype.Float64(coordinates[0]), "longitude": mmdbtype.Float64(coordinates[1])},
+		}))
+		var invalidRaw bytes.Buffer
+		_, err = invalid.WriteTo(&invalidRaw)
+		require.NoError(t, err)
+		invalidReader, err := maxminddb.OpenBytes(invalidRaw.Bytes())
+		require.NoError(t, err)
+		require.ErrorContains(t, buildSnapshot(invalidReader, io.Discard), "invalid city coordinates", coordinates)
+	}
 
 	database, err := ipgeo.Open(outputPath)
 	require.NoError(t, err)
