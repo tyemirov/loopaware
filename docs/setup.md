@@ -169,7 +169,7 @@ production manifest trusts the gateway-owned internal network because Caddy is t
 `analytics.ip_geolocation_database_path` accepts an absolute path or a path relative to the selected YAML file.
 The server verifies the snapshot at startup. An empty or omitted path disables the local IP lookup for that config.
 The standard config and image include the gzip-compressed [DB-IP country, region, and city snapshot](../configs/geoip/README.md).
-The server decompresses the snapshot into memory at startup. Expect about 120 MiB of additional resident memory and about two seconds to decompress and verify it.
+The server decompresses the snapshot into memory at startup. The decompressed snapshot takes about 120 MiB of resident memory, and startup takes about two seconds to decompress and verify it.
 
 When running via Docker Compose, create private local `.env.*` files explicitly. The tracked examples document variable names only. Their values are intentionally unusable and must never be copied, sourced, or passed to Compose.
 

@@ -144,7 +144,7 @@ Aggregate sites show daily request counts. Their unique visitor, engagement, dev
 
 Web and mobile use the same Natural Earth world geography and equirectangular projection.
 Country shading shows all geographic page views in the selected interval, including areas outside the ranked list.
-Point bubbles group visits with the same coordinates. A point comes from trusted edge coordinates or from a city estimate in the local IP database. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views and labels each point when the label fits without overlap.
+Point bubbles group visits with the same coordinates. A point comes from trusted edge coordinates or from a city estimate in the local IP database. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views. It labels a point only when the label fits near its bubble without overlapping another label.
 Point details identify the evidence. Trusted edge points show their confidence. IP city points show `IP estimate` and no confidence. A point with both sources shows the trusted edge confidence.
 Countries without an outline appear with their counts.
 
