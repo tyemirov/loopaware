@@ -106,6 +106,7 @@ test('creating a site reveals its selected row from a scrolled list', async ({ p
   await page.locator('#edit-site-name').fill(name);
   await page.locator('#edit-site-origin').fill(buildUniqueOrigin('created-scroll-site'));
   await page.locator('#edit-site-owner').fill(owner.email);
+  await page.locator('#create-site-button').click();
   const selectedRow = list.locator('[data-site-id].active');
   await expect(selectedRow).toContainText(name);
   await expect(page.locator('#edit-site-name')).toHaveValue(name);
@@ -246,16 +247,40 @@ test('site search shows empty state on no match', async ({ page }) => {
   await expect(page.locator('#empty-sites-message')).toContainText('No sites match your search');
 });
 
-test('create new site via form', async ({ page }) => {
+async function countSitesNamed(name) {
+  const payload = await listSites(config, buildAdminCookie());
+  return payload.sites.filter((site) => site.name === name).length;
+}
+
+test('new site stays a draft until Create site is selected', async ({ page }) => {
   const uniqueOrigin = buildUniqueOrigin('new-site');
   const uniqueName = buildUniqueName('New Site');
   await openDashboard(page, config, adminUser);
   await page.locator('#new-site-button').click();
+  const createButton = page.locator('#create-site-button');
+  await expect(createButton).toBeVisible();
+  await expect(createButton).toHaveText('Create site');
   await page.locator('#edit-site-name').fill(uniqueName);
   await page.locator('#edit-site-origin').fill(uniqueOrigin);
   await page.locator('#edit-site-owner').fill(config.adminEmail);
-  await expect(page.locator('#sites-list')).toContainText(uniqueName);
+  await page.waitForTimeout(2000);
+  expect(await countSitesNamed(uniqueName)).toBe(0);
+  await expect(page.locator('#sites-list')).not.toContainText(uniqueName);
+  await expect(page.locator('#site-traffic-profile')).toBeEnabled();
+
+  await createButton.click();
+  await expect(page.locator('#sites-list [data-site-id].active')).toContainText(uniqueName);
+  await expect(page.locator('#site-status')).toContainText('Site created.');
   await expect(page.locator('#edit-site-name')).toHaveValue(uniqueName);
+  await expect(page.locator('#site-traffic-profile')).toBeDisabled();
+  await expect(createButton).toBeHidden();
+  expect(await countSitesNamed(uniqueName)).toBe(1);
+});
+
+test('existing site selection hides Create site', async ({ page }) => {
+  await openDashboard(page, config, adminUser);
+  await selectSite(page, primarySite.id);
+  await expect(page.locator('#create-site-button')).toBeHidden();
 });
 
 test('validation requires site name', async ({ page }) => {
@@ -263,6 +288,7 @@ test('validation requires site name', async ({ page }) => {
   await page.locator('#new-site-button').click();
   await page.locator('#edit-site-origin').fill(baseOrigin);
   await page.locator('#edit-site-owner').fill(config.adminEmail);
+  await page.locator('#create-site-button').click();
   await expect(page.locator('#site-status')).toContainText('Site name is required');
 });
 
@@ -272,6 +298,7 @@ test('validation requires valid origin', async ({ page }) => {
   await page.locator('#edit-site-name').fill('Origin Missing Protocol');
   await page.locator('#edit-site-origin').fill('example.com');
   await page.locator('#edit-site-owner').fill(config.adminEmail);
+  await page.locator('#create-site-button').click();
   await expect(page.locator('#site-status')).toContainText('Allowed origins must include protocol');
 });
 
@@ -281,6 +308,7 @@ test('validation requires valid owner email', async ({ page }) => {
   await page.locator('#edit-site-name').fill('Invalid Owner');
   await page.locator('#edit-site-origin').fill(baseOrigin);
   await page.locator('#edit-site-owner').fill('not-an-email');
+  await page.locator('#create-site-button').click();
   await expect(page.locator('#site-status')).toContainText('Provide a valid owner email');
 });
 
@@ -292,6 +320,7 @@ test('validation rejects invalid widget offset', async ({ page }) => {
   await page.locator('#edit-site-origin').fill(baseOrigin);
   await page.locator('#edit-site-owner').fill(config.adminEmail);
   await page.locator('#widget-placement-bottom-offset').fill('999');
+  await page.locator('#create-site-button').click();
   await expect(page.locator('#site-status')).toContainText('Provide a whole number between 0 and 240');
 });
 

@@ -104,7 +104,7 @@ for (const width of [390, 1280]) {
       await page.locator('#edit-site-name').fill(name);
       await page.locator('#edit-site-origin').fill(buildUniqueOrigin('shared-recovery'));
       await page.locator('#edit-site-owner').fill(user.email);
-      await page.locator('#edit-site-owner').press('Tab');
+      await page.locator('#create-site-button').click();
       await expect(page.locator('#sites-list [data-site-id].active')).toContainText(name);
       expect(mutationAttempts).toBe(2);
       const response = await page.request.get('/api/sites');

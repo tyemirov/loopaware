@@ -19,6 +19,7 @@ const elementIds = Object.freeze([
   'edit-site-name',
   'edit-site-origin',
   'edit-site-owner',
+  'create-site-button',
   'team-status',
   'site-team-card',
   'team-form',
