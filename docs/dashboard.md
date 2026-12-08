@@ -7,7 +7,7 @@
 The Bootstrap frontend consumes the [HTTP API](api.md). Features include:
 
 - Account Settings modal with avatar, email, role badge, reports, and inactivity controls
-- Site creation available to every authenticated user, with an owner email supplied at creation.
+- Site creation available to every authenticated user, with an owner email supplied at creation. New site details stay unsaved until the operator selects Create site. The traffic profile stays editable until creation. Edits to existing sites save automatically.
 - Site metadata and ownership changes available to site managers. Global administrators also see all sites
 - Owner/creator/admin editor for site metadata, with per-site team member emails managed from the Admin dashboard section
 - Selected-site traffic report scheduling with recipient selection for only the manager, the whole site team, or checked team members
