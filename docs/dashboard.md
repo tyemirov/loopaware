@@ -144,11 +144,12 @@ Aggregate sites show daily request counts. Their unique visitor, engagement, dev
 
 Web and mobile use the same Natural Earth world geography and equirectangular projection.
 Country shading shows all geographic page views in the selected interval, including areas outside the ranked list.
-Point bubbles group visits with the same trusted edge coordinates. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views.
+Point bubbles group visits with the same coordinates. A point comes from trusted edge coordinates or from a city estimate in the local IP database. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views and labels each point when the label fits without overlap.
+Point details identify the evidence. Trusted edge points show their confidence. IP city points show `IP estimate` and no confidence. A point with both sources shows the trusted edge confidence.
 Countries without an outline appear with their counts.
 
 The ranked rows group compatible country and region evidence, with page views listed for each source.
-On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight an associated point when available. Selecting a point that belongs to several areas expands the highest-ranked associated row in the table.
+On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight its highest-ranked point when available. Selecting a point that belongs to several areas expands the highest-ranked associated row in the table.
 Tap the selected area again to collapse its details. Browser and network context appears below the geographic rows. Trusted points with an unresolved country have their own context row.
 The mobile map fits the available width up to 720 points. Location selection remains after rotation.
 
@@ -181,6 +182,7 @@ Web and email reports rank areas by page views. Scheduled emails use the same ar
 Reports use the current local database for recent and historical visits with usable public IPs. The estimate reflects the visitor's connection and may describe a VPN, mobile carrier, or corporate network. [IP geolocation by DB-IP](https://db-ip.com)
 
 Regions resolve to a verified first-level subdivision. A local IP estimate can supply the region when it agrees with the trusted edge country and the edge supplies no verified region. Where the evidence supports only a country, the visit contributes to that country's counts.
+A visit without trusted edge coordinates adds an IP city point when the IP estimate agrees with the counted country and region, and with any city that the trusted edge reported. The recent-visit list and the traffic export use the same city estimate, and the export fills its city column. A city that the trusted edge reported keeps its edge source and confidence there.
 Browser time zone, browser language, local network, and unknown location appear as context alongside the geographic counts. The map uses geographic evidence from the trusted edge and the local IP database.
 
 ## Mobile account settings
