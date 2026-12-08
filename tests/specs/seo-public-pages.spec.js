@@ -127,7 +127,7 @@ const resourcePages = [
     path: '/resources/visitor-location-signals/',
     canonical: 'https://loopaware.mprlab.com/resources/visitor-location-signals/',
     title: 'Visitor Location Signals',
-    dateModified: '2026-12-07',
+    dateModified: '2026-12-08',
   },
   {
     path: '/resources/bot-filtered-analytics/',

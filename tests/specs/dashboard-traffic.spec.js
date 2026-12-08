@@ -793,7 +793,7 @@ test('location map shows edge page views with proportional bubbles', async ({ pa
   const site = await createTrafficSite();
   const newYorkSignal = 'cloudflare:US:NY:New York';
   const londonSignal = 'cloudflare:GB:ENG:London';
-  const losAngeles = locationRollup.edge_points[0];
+  const losAngeles = locationRollup.points.find(point => point.city === 'Los Angeles');
   const losAngelesSignal = losAngeles.signal;
   const edgePoints = [
     { ...losAngeles, visit_count: 3, unique_visitor_count: 2 },
@@ -818,7 +818,7 @@ test('location map shows edge page views with proportional bubbles', async ({ pa
     interval: 'all',
     limit: 10,
     locations,
-    edge_points: edgePoints,
+    points: edgePoints,
     country_totals: countryTotals,
     uses_ip_geolocation: false,
   } }));

@@ -19,7 +19,22 @@
     {"country": "US", "label": "United States", "visit_count": 5, "unique_visitor_count": 2},
     {"country": "CA", "label": "Canada", "visit_count": 1, "unique_visitor_count": 1}
   ],
-  "edge_points": [
+  "points": [
+    {
+      "label": "Mountain View, California",
+      "source": "ip_geo",
+      "signal": "https://db-ip.com",
+      "country": "US",
+      "region": "California",
+      "city": "Mountain View",
+      "latitude": 37.422,
+      "longitude": -122.085,
+      "confidence": 0,
+      "visit_count": 2,
+      "unique_visitor_count": 1,
+      "source_counts": [{"source": "ip_geo", "visit_count": 2}],
+      "areas": [{"country": "US", "region": "California"}]
+    },
     {
       "label": "Los Angeles, California",
       "source": "edge_geo",

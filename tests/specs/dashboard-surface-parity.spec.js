@@ -10,13 +10,15 @@ import { fetchPortfolioTrafficReportSchedule, savePortfolioTrafficReportSchedule
 const config = resolveTestConfig();
 const admin = buildAdminUser(config);
 const locationRollup = JSON.parse(readFileSync(new URL('../fixtures/location-rollup.json', import.meta.url), 'utf8'));
+const losAngelesPoint = locationRollup.points.find(point => point.city === 'Los Angeles');
+const ipCityPoint = locationRollup.points.find(point => point.source === 'ip_geo');
 
 test('mobile world map displays one escaped Unicode selection label at phone width', async ({ page }, testInfo) => {
   const compile = name => stripTypeScriptTypes(readFileSync(new URL(`../../mobile/src/${name}.ts`, import.meta.url), 'utf8'));
   const moduleURL = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
   const worldURL = moduleURL(compile('location-world'));
   const { locationMapImage, locationMapMarkers } = await import(moduleURL(compile('location-map').replace('"./location-world"', JSON.stringify(worldURL))));
-  const location = { ...locationRollup.edge_points[0], label: '東京 & <West> 🌍', latitude: 35.68, longitude: 139.65, unique_visitor_count: 8, visit_count: 12 };
+  const location = { ...losAngelesPoint, label: '東京 & <West> 🌍', latitude: 35.68, longitude: 139.65, unique_visitor_count: 8, visit_count: 12 };
   const markers = locationMapMarkers([location, { ...location, label: '12345678901234🌍long' }]);
   const colors = {surface:'#fff',surfaceAlt:'#eef3f1',muted:'#65726e',border:'#d8e0dd',teal:'#157f78',tealDark:'#0e5e59',ink:'#17211f'};
   const width = 375;
@@ -32,7 +34,7 @@ test('mobile world map displays one escaped Unicode selection label at phone wid
   await testInfo.attach('mobile-world-map', {body: await page.screenshot(), contentType: 'image/png'});
 });
 
-test('world map shades every reported country and plots both edge points from a limited region report', async ({ page }, testInfo) => {
+test('world map shades every reported country and plots edge points and IP city estimates from a limited region report', async ({ page }, testInfo) => {
   const site = await createTestSite(config, buildSessionCookie(config, admin), {
     name: buildUniqueName('Map parity'), allowedOrigin: buildUniqueOrigin('map-parity'), ownerEmail: config.adminEmail,
   });
@@ -59,14 +61,24 @@ test('world map shades every reported country and plots both edge points from a 
     'California, United States · 2 unique visitors · 4 page views · Trusted edge: 2 page views · IP estimate: 2 page views'
   ]);
 
-  await expect(map.locator('.traffic-map__marker')).toHaveCount(2);
+  await expect(map.locator('.traffic-map__marker')).toHaveCount(3);
+  const mountainView = map.locator('circle[data-location-city="Mountain View"]');
+  await expect(mountainView).toHaveAttribute('data-location-source', 'ip_geo');
+  await expect(mountainView).toHaveAttribute('data-location-confidence', '0');
+  await expect(mountainView).toHaveAttribute('data-latitude', '37.422');
+  await expect(mountainView).toHaveAttribute('data-longitude', '-122.085');
+  await expect(map).toHaveAccessibleName(/Mountain View, California · 1 unique visitor · 2 page views · IP estimate/);
+  await expect(map).toHaveAccessibleName(/Los Angeles, California · 1 unique visitor · 1 page view · Trusted edge · Confidence 95/);
+  await expect(locationsPanel).toContainText('Cities from IP addresses are estimates.');
+  await expect(locationsPanel.getByRole('link', { name: 'IP geolocation by DB-IP' })).toBeVisible();
   const losAngeles = map.locator('circle[data-location-city="Los Angeles"]');
   const sanFrancisco = map.locator('circle[data-location-city="San Francisco"]');
   await expect(losAngeles).toHaveAttribute('cx', '162.93');
   await expect(losAngeles).toHaveAttribute('cy', '93.25');
   await expect(sanFrancisco).toHaveAttribute('cx', '155.97');
   await expect(sanFrancisco).toHaveAttribute('cy', '87.04');
-  await expect(map.locator('.traffic-map__bubble-label')).toHaveText(['Los Angeles', 'San Francisco']);
+  await expect(map.locator('.traffic-map__bubble-label')).toHaveText(['Mountain View', 'Los Angeles', 'San Francisco']);
+  await expectSeparateLabels(map);
   for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(map).toBeVisible();
@@ -88,8 +100,8 @@ test('web map keeps a trusted point and separates unresolved and missing locatio
       { ...context, label: 'Country unresolved', signal: 'edge_country_unresolved', source_counts: [{ source: 'edge_geo', visit_count: 1 }] },
       { ...context, label: 'Unknown location', signal: 'missing_signal', source_counts: [{ source: 'unknown', visit_count: 1 }] },
     ],
-    edge_points: [{
-      ...locationRollup.edge_points[0], label: 'Edge coordinates', signal: 'cloudflare',
+    points: [{
+      ...losAngelesPoint, label: 'Edge coordinates', signal: 'cloudflare',
       country: '', region: '', city: '', confidence: 88, areas: [],
     }],
   } }));
@@ -127,7 +139,7 @@ for (const includeIPRow of [true, false]) {
       limit: 3,
       locations: [area, ...weakHints],
       country_totals: [...locationRollup.country_totals, { country: 'SG', label: 'Singapore', visit_count: 2, unique_visitor_count: 1 }],
-      edge_points: []
+      points: []
     } }));
     await openDashboard(page, config, admin);
     await selectSite(page, site.id);
@@ -151,6 +163,80 @@ for (const includeIPRow of [true, false]) {
     await expect(attribution).toHaveCSS('font-size', '10px');
     await expect(attribution).toBeVisible();
   });
+}
+
+test('web map keeps dense IP city labels apart and explains mixed evidence', async ({ page }, testInfo) => {
+  const site = await createTestSite(config, buildSessionCookie(config, admin), {
+    name: buildUniqueName('Dense cities'), allowedOrigin: buildUniqueOrigin('dense-cities'), ownerEmail: config.adminEmail,
+  });
+  const cities = ['San Jose', 'Palo Alto', 'Sunnyvale', 'Santa Clara', 'Fremont', 'Oakland', 'Berkeley', 'San Mateo', 'Redwood City'];
+  const points = cities.map((city, index) => ({
+    ...ipCityPoint, label: `${city}, California`, city,
+    latitude: 37.2 + index * 0.07, longitude: -122.3 + index * 0.05, visit_count: 20 - index,
+    source_counts: [{ source: 'ip_geo', visit_count: 20 - index }],
+  }));
+  points.push({
+    ...losAngelesPoint, source: 'mixed_geo', signal: 'https://db-ip.com', visit_count: 3,
+    source_counts: [{ source: 'edge_geo', visit_count: 1 }, { source: 'ip_geo', visit_count: 2 }],
+  });
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({
+    json: { ...locationRollup, site_id: site.id, interval: 'all', limit: 10, points },
+  }));
+  await openDashboard(page, config, admin);
+  await selectSite(page, site.id);
+  await page.locator('#dashboard-section-tab-traffic').click();
+  const locationsPanel = page.locator('#locations-map');
+  const map = locationsPanel.getByRole('img', { name: /Visitor location map/ });
+  await expect(map.locator('.traffic-map__bubble')).toHaveCount(10);
+  await expect(map).toHaveAccessibleName(/Los Angeles, California · 1 unique visitor · 3 page views · Trusted edge and IP estimate · Edge confidence 95/);
+  for (const city of cities) {
+    await expect(map).toHaveAccessibleName(new RegExp(`${city}, California · 1 unique visitor · \\d+ page views · IP estimate`));
+  }
+  await expectSeparateLabels(map);
+  await expect(map.locator('.traffic-map__bubble-label').first()).toHaveText('San Jose');
+  const labelOffsets = await map.locator('.traffic-map__marker').evaluateAll(markers => markers
+    .filter(marker => marker.querySelector('.traffic-map__label-box'))
+    .map(marker => {
+      const bubble = marker.querySelector('.traffic-map__bubble');
+      const box = marker.querySelector('.traffic-map__label-box');
+      return Math.abs(Number(box.getAttribute('y')) + 11 - Number(bubble.getAttribute('cy')));
+    }));
+  expect(labelOffsets.length).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...labelOffsets), 'labels stay near their bubbles').toBeLessThanOrEqual(140);
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(map).toBeVisible();
+    expect(await map.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+  }
+  await testInfo.attach('dense-ip-city-labels', { body: await locationsPanel.screenshot(), contentType: 'image/png' });
+});
+
+test('web map rejects an IP city estimate that claims a confidence', async ({ page }) => {
+  const site = await createTestSite(config, buildSessionCookie(config, admin), {
+    name: buildUniqueName('Invalid estimate'), allowedOrigin: buildUniqueOrigin('invalid-estimate'), ownerEmail: config.adminEmail,
+  });
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({
+    json: { ...locationRollup, site_id: site.id, interval: 'all', limit: 1, points: [{ ...ipCityPoint, confidence: 60 }] },
+  }));
+  await openDashboard(page, config, admin);
+  await selectSite(page, site.id);
+  await page.locator('#dashboard-section-tab-traffic').click();
+  await expect(page.locator('#locations-map')).toContainText('Could not load the locations report. The response was invalid.');
+  await expect(page.locator('#locations-map svg')).toHaveCount(0);
+});
+
+/** @param {import('@playwright/test').Locator} map */
+async function expectSeparateLabels(map) {
+  const boxes = await map.locator('.traffic-map__label-box').evaluateAll(elements => elements.map(element => ({
+    left: Number(element.getAttribute('x')), top: Number(element.getAttribute('y')),
+    right: Number(element.getAttribute('x')) + Number(element.getAttribute('width')),
+    bottom: Number(element.getAttribute('y')) + Number(element.getAttribute('height')),
+  })));
+  expect(boxes.length).toBeGreaterThan(0);
+  boxes.forEach((box, index) => boxes.slice(index + 1).forEach(other => {
+    const overlaps = box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top;
+    expect(overlaps, `label ${JSON.stringify(box)} overlaps ${JSON.stringify(other)}`).toBe(false);
+  }));
 }
 
 test('header statistics stays left of the avatar without dashboard back buttons', async ({ page }, testInfo) => {
