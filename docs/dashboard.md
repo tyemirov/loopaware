@@ -13,7 +13,8 @@ The Bootstrap frontend consumes the [HTTP API](api.md). Features include:
 - Selected-site traffic report scheduling with recipient selection for only the manager, the whole site team, or checked team members
 - Selected-site health monitoring with enablement, target URL, interval, timeout, failure threshold, manual check, and alert-recipient controls
 - Widget appearance controls that persist the bubble’s accent color, side (left/right), and bottom offset without code changes
-- Feedback table with human-readable timestamps
+- Widget test page (`/app/widget-test`) that saves bubble side, bottom offset, and accent color automatically and shows saving, saved, and failed states
+- Feedback table with human-readable timestamps. New feedback appears through the feedback event stream, and the table reloads after the stream reconnects
 - Subscribers panel with per-site subscriber counts, table, spreadsheet-formula-safe CSV export, and a copyable `subscribe.js` snippet
 - Section selector tabs ordered as Traffic, Feedback, Subscriptions, Health, LA Sentry, and manager-only Admin tools
 - Subscriber deletion via a confirmation modal
