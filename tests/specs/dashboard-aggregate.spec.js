@@ -52,6 +52,8 @@ test('site creator selects a fixed aggregate profile', async ({ page }) => {
   await page.locator('#edit-site-name').fill(name);
   await page.locator('#edit-site-origin').fill(buildUniqueOrigin('native-counts'));
   await page.locator('#edit-site-owner').fill(admin.email);
+  await expect(page.getByLabel('Traffic collection')).toBeEnabled();
+  await page.getByRole('button', { name: 'Create site', exact: true }).click();
   await expect(page.locator('#sites-list [data-site-id].active')).toContainText(name);
   await expect(page.getByLabel('Traffic collection')).toHaveValue('aggregate');
   await expect(page.getByLabel('Traffic collection')).toBeDisabled();

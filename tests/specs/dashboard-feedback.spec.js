@@ -188,14 +188,46 @@ test('feedback search shows empty state', async ({ page }) => {
   await expect(page.locator('#feedback-table-body')).toContainText('No feedback matches your search');
 });
 
-test('refresh button reports success', async ({ page }) => {
+test('new feedback appears without a refresh control', async ({ page }) => {
   const site = await createFeedbackSite();
-  await createDashboardFeedback(site, { contact: 'refresh@example.com', message: 'Refresh me' });
+  await createDashboardFeedback(site, { contact: 'first-live@example.com', message: 'First live message' });
+  const feedbackStreamConnected = page.waitForResponse((response) => response.url().includes('/api/sites/feedback/events'));
   await openFeedbackSite(page, site);
-  await expect(page.locator('#edit-site-name')).toHaveValue(site.name);
-  await expect(page.locator('#feedback-table-body')).toContainText('Refresh me');
-  await page.locator('#refresh-messages-button').click();
-  await expect(page.locator('#refresh-messages-button')).toContainText('Feedback refreshed');
+  await feedbackStreamConnected;
+  const feedbackCard = page.locator('[data-dashboard-card="feedback"]');
+  await expect(page.locator('#feedback-table-body')).toContainText('First live message');
+  await expect(feedbackCard.getByRole('button', { name: /refresh/i })).toHaveCount(0);
+
+  await createDashboardFeedback(site, { contact: 'second-live@example.com', message: 'Second live message' });
+  await expect(page.locator('#feedback-table-body')).toContainText('Second live message');
+  await expect(page.locator('#feedback-table-body')).toContainText('First live message');
+});
+
+test('feedback created during an event stream outage appears after reconnection', async ({ page }) => {
+  test.setTimeout(60000);
+  const site = await createFeedbackSite();
+  await createDashboardFeedback(site, { contact: 'before-outage@example.com', message: 'Before outage' });
+  let releaseOutage = () => {};
+  const outageReleased = new Promise((resolve) => { releaseOutage = () => resolve(undefined); });
+  let streamRequests = 0;
+  await page.route('**/api/sites/feedback/events', async (route) => {
+    streamRequests += 1;
+    if (streamRequests === 1) {
+      await outageReleased;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  await openFeedbackSite(page, site);
+  await expect(page.locator('#feedback-table-body')).toContainText('Before outage');
+
+  await createDashboardFeedback(site, { contact: 'during-outage@example.com', message: 'During outage' });
+  const streamReconnected = page.waitForResponse((response) => response.url().includes('/api/sites/feedback/events'));
+  releaseOutage();
+  await streamReconnected;
+  await expect(page.locator('#feedback-table-body')).toContainText('During outage');
+  await expect(page.locator('#feedback-table-body')).toContainText('Before outage');
 });
 
 test('feedback search toggle reveals input', async ({ page }) => {
