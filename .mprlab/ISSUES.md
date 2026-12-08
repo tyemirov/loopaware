@@ -38,11 +38,10 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
-- [ ] [B191] (P2) Remove manual refresh and save controls from dashboard surfaces.
-  Evidence: The Feedback tab shows `Refresh feedback` (`#refresh-messages-button`) beside the live feedback stream. The widget test page `/app/widget-test` shows `Save widget settings` (`#widget-test-save`) and sends its own PATCH request.
-  Contract: `.mprlab/AGENTS.PRODUCT.md` prohibits refresh controls for data synchronization and save controls for data persistence.
-  Requirements: Remove both controls. Keep feedback current through the existing event stream and its reconnection behavior. Persist widget placement and accent color edits automatically with visible pending, saved, and failure states.
-  Validation: Browser tests confirm that new feedback appears without a refresh control and that widget test page edits persist without a save control.
+- [x] [B191] (P2) Remove manual refresh and save controls from dashboard surfaces.
+  The Feedback tab no longer has a Refresh feedback control. New feedback arrives through the feedback event stream. Feedback created while the stream was disconnected used to require that control, so the dashboard now reloads the selected site's feedback when the stream reconnects. The widget test page no longer has a Save widget settings control or a redirect to the dashboard. It saves bubble side, bottom offset, and accent color automatically after each change and shows Saving…, Saved., or Save failed. Its controls stay disabled until the current site settings load, so an early change cannot overwrite them with default values.
+  New browser regressions cover live feedback without a refresh control, feedback created during a stream outage, automatic widget test saves, and the pending and failed save states. The live-persistence suite passed. The outage regression failed when the reconnection reload was removed.
+  Changed files include `web/app/index.html`, `web/app/widget-test/index.html`, `tests/specs/dashboard-feedback.spec.js`, `tests/specs/widget-test-page.spec.js`, `tests/package.json`, `docs/dashboard.md`, and this tracker.
 
 - [x] [B190] (P1) Create a new site only through an explicit Create site action.
   Autosave sent the create request as soon as the new-site form became valid, which also fixed the default traffic profile. Autosave now skips the new-site draft and persists only edits to existing sites. A Create site button appears only in new-site mode, validates the draft with the dashboard messages, and confirms the creation. The traffic profile stays editable until creation. A Create site request made during another save runs when that save finishes.
