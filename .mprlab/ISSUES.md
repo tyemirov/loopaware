@@ -38,6 +38,17 @@ Pull request delivery remains separate.
 
 ## BugFixes
 
+- [ ] [B191] (P2) Remove manual refresh and save controls from dashboard surfaces.
+  Evidence: The Feedback tab shows `Refresh feedback` (`#refresh-messages-button`) beside the live feedback stream. The widget test page `/app/widget-test` shows `Save widget settings` (`#widget-test-save`) and sends its own PATCH request.
+  Contract: `.mprlab/AGENTS.PRODUCT.md` prohibits refresh controls for data synchronization and save controls for data persistence.
+  Requirements: Remove both controls. Keep feedback current through the existing event stream and its reconnection behavior. Persist widget placement and accent color edits automatically with visible pending, saved, and failure states.
+  Validation: Browser tests confirm that new feedback appears without a refresh control and that widget test page edits persist without a save control.
+
+- [x] [B190] (P1) Create a new site only through an explicit Create site action.
+  Autosave sent the create request as soon as the new-site form became valid, which also fixed the default traffic profile. Autosave now skips the new-site draft and persists only edits to existing sites. A Create site button appears only in new-site mode, validates the draft with the dashboard messages, and confirms the creation. The traffic profile stays editable until creation. A Create site request made during another save runs when that save finishes.
+  The browser regression failed before the change because the dashboard had no Create site action. It now confirms that no site exists two seconds after valid input and that one site exists after Create site. The site action, aggregate profile, layout, report trend, traffic, and shared UI browser suites passed.
+  Changed files include `web/app/index.html`, `tests/specs/dashboard-site-actions.spec.js`, `tests/specs/dashboard-aggregate.spec.js`, `tests/specs/dashboard-elements.spec.js`, `tests/specs/shared-ui-migration.spec.js`, `docs/dashboard.md`, and this tracker.
+
 - [x] [B189] (P1) {F028,B170} Restore the web Locations map for IP-estimated visits.
   The web dashboard rendered only a list when the Locations response contained IP estimates without coordinates. The existing Natural Earth map now shades countries by IP-estimated page views from the displayed rows and keeps the region counts beneath the map. Eligible coordinate signals retain their bubbles. The linked DB-IP credit uses a 10-pixel font at the default browser text size.
   The browser regression reproduced the missing map. All ten surface-parity cases passed in Chromium, including IP-only and mixed responses, country totals, and the attribution size. Generated map checks and browser test type checks passed.
@@ -4072,6 +4083,48 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [ ] [I080] (P2) Put sign-in in the public landing hero.
+  Evidence: The hero buttons on `/` and `/login` are View licensing and Explore resources. The closing call to action reads Use the header sign-in. The page shows no image of the dashboard.
+  Requirements: Put the shared Google sign-in action in the hero with one line about the next step. Add a current dashboard screenshot and a widget example. Shorten the headline to one promise, and keep the four collectors as the second section.
+  Validation: Public page browser tests confirm the hero sign-in action and the canonical metadata of `/` and `/login`.
+
+- [ ] [I079] (P1) Apply one design system to the public pages, dashboard, and test pages.
+  Evidence: Public pages use a dark theme with a display typeface and yellow accents. The dashboard uses default Bootstrap light styling with blue accents. The widget test page uses a black header on a white page. In a new browser profile, public pages open in the dark theme and the dashboard opens in the light theme.
+  Requirements: Define shared color, type, spacing, and radius tokens through the shared `mpr-ui` layer, and apply them to every surface. Use one theme preference across public pages, the dashboard, and test pages.
+  Validation: Browser tests confirm the shared tokens and theme persistence across a public page, the dashboard, and a test page. Capture light and dark screenshots of each surface.
+
+- [ ] [I078] (P1) Split the web dashboard page into ES modules.
+  Evidence: `web/app/index.html` has 10,030 lines, including about 8,560 lines of inline script for every dashboard view. `.mprlab/AGENTS.FRONTEND.md` requires ES modules, `// @ts-check`, and JSDoc contracts.
+  Requirements: Move the dashboard script into ES modules for the site list, site tabs, feedback, subscribers, traffic, health, LA Sentry, reports, account settings, and the API client. Keep endpoint paths and labels in shared constants. Keep public behavior unchanged.
+  Validation: The existing dashboard browser suites pass before and after the refactor. Browser type checks cover the new modules.
+
+- [ ] [I077] (P2) Make field help and section tabs usable by keyboard and on narrow screens.
+  Evidence: The help buttons beside Name, Allowed origins, and Owner email use `tabindex="-1"` with focus-triggered popovers, so keyboard users cannot open them. The section tabs use `role="tab"` without a `tablist` container or `aria-controls`. At a width of 390 pixels, the six tabs wrap into two rows.
+  Requirements: Make each help control reachable and operable by keyboard. Complete the tab semantics, including arrow-key navigation. Keep the tabs on one scrollable row on narrow screens.
+  Validation: Browser tests cover keyboard access to help, keyboard tab navigation, and the 390-pixel tab layout.
+
+- [ ] [I076] (P2) Use one name for each concept across the web dashboard.
+  Evidence: The dashboard uses `LA Sentry` for the errors tab, `Admin` for a tab that contains only team members, `Traffic widget` for the traffic pixel, a `Subscriptions` tab with a `Subscribers widget` card, both `Download CSV` and `Export CSV`, and `Login` and `Logout` header labels. The Reports header control is an unlabeled chart icon, and Account Settings contains an All sites traffic shortcut. Web traffic intervals run from 1 day to All, the report preview has no All option, and the mobile app runs from All to 1d.
+  Suggested names: Errors, Team, Traffic snippet, Subscribers, Export CSV, Sign in, and Sign out.
+  Requirements: Select one term for each concept. Apply it to the web dashboard, public header, test pages, mobile app, and `docs/dashboard.md`, and record new terms in `.mprlab/TERMINOLOGY.md`. Give the Reports header control a visible label. Move the All sites traffic shortcut from Account Settings to the header navigation. Use one interval order and one interval set on every traffic surface.
+  Validation: Browser and mobile flow tests assert the selected labels and interval order.
+
+- [ ] [I075] (P1) Show complete feedback timestamps and a clear notification state.
+  Evidence: The Feedback table shows only a date because `formatTimestamp` uses `toLocaleDateString`. The Delivery column shows `no` when the owner notification was not mailed or texted.
+  Requirements: Show the relative time, and make the exact local date and time available on hover and to assistive technology. Rename Delivery to Owner notified, and show Mailed, Texted, or Not sent.
+  Validation: Browser tests check the rendered times and each notification state.
+
+- [ ] [I074] (P1) Relax the default dashboard auto logout.
+  Evidence: `normalizeAutoLogoutSettings` in `web/app/index.html` enables auto logout by default. The reminder appears after 60 seconds without input, and sign-out follows at 120 seconds. Browser `localStorage` stores the choice under `loopaware_dashboard_auto_logout`, so each new browser starts with the default.
+  Open decision: Disable auto logout by default, or keep it enabled with a reminder after at least 30 minutes.
+  Requirements: Apply the selected default. Store the operator's choice with the account through the API so that every browser uses it.
+  Validation: Browser tests cover the default, a saved account preference in a second browser context, and the reminder timing.
+
+- [ ] [I073] (P1) {B190} Prefill and explain the new-site inputs.
+  Evidence: The new-site Owner email field starts empty. Allowed origins rejects a bare domain such as `myblog.com` because the value must include a protocol. Traffic collection appears as a dropdown with one sentence of help, and the choice is permanent after creation.
+  Requirements: Prefill Owner email with the signed-in account email. Accept a bare hostname and store it with `https://`. Present Individual visits and Daily counts only as an explicit choice that states the stored data and available metrics of each.
+  Validation: Browser tests cover the prefilled email, bare-domain normalization, and the selected traffic profile after creation.
+
 - [x] [I072] (P1) {B189,F028} Merge traffic geography across location sources.
   Web, mobile, and scheduled reports group visits by verified country and subdivision. Maps use complete country totals and trusted coordinate points, with browser hints shown as context. The DB-IP credit follows the selected traffic even when the ranked rows exclude its estimates.
   HTTP checks covered shared IPs, changing networks, anonymous page views, historical IP data, aliases, partial edge evidence, and ranking before the row limit. The affected Go packages passed under the race detector. Chromium dashboard, surface, proxy, and resource checks passed, along with the mobile component, API, type, and staging checks. The independent review verified the fixes. Validation followed the requested focused scope.
@@ -5175,8 +5228,11 @@ Pull request delivery remains separate.
   Moved the account card into Account Settings while preserving the existing `/api/me` hydration IDs. Removed the account card from the dashboard side column so the side column contains only Sites. Updated dashboard readiness helpers for hidden modal account fields, added black-box coverage for the modal account card and side-column layout, and verified `make ci` passes.
   ### Changed Files
   `web/app/index.html`, `tests/helpers/fixtures.js`, `tests/specs/dashboard-labels.spec.js`, `tests/specs/dashboard-layout.spec.js`, `tests/specs/dashboard-traffic.spec.js`, `tests/specs/dashboard-user-menu.spec.js`, `tests/specs/logout-hardening.spec.js`, `README.md`, `.mprlab/ISSUES.md`.
-- [ ] [I023] (P1) Consider a design of a current accordion design of different surfaces.
-  We may want to have a better split out.
+- [ ] [I023] (P1) {I078} Separate site data from site settings in the web dashboard.
+  Original request: Consider a design of a current accordion design of different surfaces. We may want to have a better split out.
+  Evidence: Each site tab shows the Site details form and a collector snippet above its data. In the December 7, 2026 review, the first traffic metric started 1,181 pixels down at 1280 × 860 and 2,167 pixels down at 390 × 844.
+  Requirements: Move Site details, install snippets, Team, and Alerts & email reports into a site Settings area. Open each site tab on its data. Replace the stacked site list with a compact site switcher on narrow screens.
+  Validation: Browser tests at desktop and 390-pixel widths confirm that each tab's first metric or list appears in the first screen and that settings edits keep automatic persistence.
 - [x] [I024] (P1) Keep production deploy revision selection automatic.
   ### Summary
   The deploy flow should not ask operators to name or select a revision for Pages/backend deployment. The release workflow owns tagging; deploy consumes the release tag at repository `HEAD`.
@@ -5538,6 +5594,39 @@ Pull request delivery remains separate.
   - Remaining before closing M001: decide pagination or rollup strategy for unbounded message/subscriber/Sentry issue lists and all-row attribution/device scans, then capture before/after `EXPLAIN` evidence for each additional query rewrite.
 
 ## Features
+
+- [ ] [F035] (P1) {I023} Open each site on an Overview of its key metrics.
+  Goal: Show the state of a site in its first screen.
+  Requirements: Add an Overview as the default site view. Show visitors, new feedback, subscribers, uptime, and open LA Sentry issues, each with its change from the previous period of the selected traffic interval. Link each metric to its tab.
+  Validation: Browser tests at desktop and 390-pixel widths confirm the metrics, their period changes, and the first-screen placement.
+
+- [ ] [F034] (P2) {F030} Offer a sample workspace before the first install.
+  Requirements: Let a new operator open read-only sample data in the dashboard views without creating a site. Label the sample data in every view, and keep it out of reports and exports.
+  Validation: Browser tests confirm that sample data stays read-only and separate from account sites.
+
+- [ ] [F033] (P2) {F029,F031,F035} Add a cross-site home overview of items that need attention.
+  Requirements: Add a Home view with one card per site and a list of items that need attention: new feedback, open LA Sentry issues, failed health checks, unconfirmed subscribers, and collectors without recent events. Link each item to its site view. Apply the site access rules of `GET /api/sites`.
+  Validation: Browser tests cover each item type and the access scope.
+
+- [ ] [F032] (P2) {F031} Add a cross-site feedback inbox.
+  Requirements: Add an Inbox view that lists feedback from all sites that the account can view. Filter by site, status, sentiment, and time, and show the new-message count in the header. Apply the site access rules of `GET /api/sites`.
+  Validation: API and browser tests cover the access scope, filters, and live updates.
+
+- [ ] [F031] (P1) Track feedback status and reply from the dashboard.
+  Goal: Let a team see which feedback it has handled.
+  Requirements: Store a New, Read, or Resolved state for each feedback message. Show the new-message count on the site and its Feedback tab. Add a Reply action that opens a prefilled email to an email contact. Filter by status, sentiment, and source page. Update other open dashboards through the feedback event stream.
+  Validation: API tests cover state changes and authorization. Browser tests cover filters, live state updates, and the Reply link.
+
+- [ ] [F030] (P1) {B190,I073,F029} Guide new sites through setup to a verified first event.
+  Goal: Take a new operator from sign-in to the first recorded event.
+  Requirements: Replace the empty dashboard of an account without sites with a four-step setup flow: name and address, collectors and traffic profile, install snippets, and live verification through the F029 install status. Let an operator leave and resume setup from the site.
+  Validation: Browser tests cover the first sign-in, each step, resumed setup, and verification after a test event.
+
+- [ ] [F029] (P1) Report install status and blocked origins for each collector.
+  Goal: Confirm in the dashboard that each installed collector sends data from an allowed origin.
+  Evidence: `PRD.md` names misconfigured allowed origins as the first risk. The dashboard shows no install status and no rejected requests.
+  Requirements: For the feedback widget, subscribe form, traffic pixel or daily counter, and LA Sentry client, show Waiting for the first event or the time and origin of the last accepted event. Record recent requests rejected for a disallowed origin, and show each origin with an action that adds it to the allowed origins.
+  Validation: API and browser tests cover the waiting state, an accepted event, and a rejected origin that the operator then allows.
 
 - [x] [F028] (P1) {B170,B178} Resolve visitor countries and regions from local IP data.
   Report country and first-level region for eligible public IPs in detailed traffic, including stored visits.
@@ -6240,6 +6329,10 @@ Pull request delivery remains separate.
 
 
 ## Planning
+
+- [ ] [P006] (P2) Decide how pricing plans map to product capabilities.
+  Evidence: `/pricing` lists Subscriber CSV export as a Pro feature and Custom widget styling and removal of Powered by LoopAware branding as Business features. Every account can export subscribers and style the widget, the widget shows Built by Marco Polo Research Lab, and the application enforces no plans.
+  Goal: Decide whether to enforce plan limits in the product or to limit the pricing copy to differences that apply. File the resulting implementation issues.
 
 - [x] [P005] (P1) Trace public client addresses through the live traffic proxy chain.
   The tyemirov.net thirty-day export inspected on November 19 contains 192 page views with only three distinct private network addresses in the IP field.
