@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"compress/gzip"
 	"encoding/csv"
 	"encoding/json"
 	"net"
@@ -63,7 +64,7 @@ func TestTrafficIdentityTimezoneContextStaysOutOfLocations(testingT *testing.T) 
 	require.Len(testingT, locations.Locations, 1)
 	require.Equal(testingT, "unknown", locations.Locations[0].Source)
 	require.Empty(testingT, locations.CountryTotals)
-	require.Empty(testingT, locations.EdgePoints)
+	require.Empty(testingT, locations.Points)
 	response, err = server.Client().Get(visitReport + "export?interval=all")
 	require.NoError(testingT, err)
 	require.Equal(testingT, http.StatusOK, response.StatusCode)
@@ -228,9 +229,10 @@ func TestTrafficIdentityIPGeolocationEnrichesHistoricalVisits(testingT *testing.
 		Label: "United Kingdom", Source: "edge_geo", Signal: "edge_geo", Country: "GB", VisitCount: 2, UniqueVisitorCount: 2,
 		SourceCounts: []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 2}},
 	}, "Conflicting IP evidence preserves the trusted edge country")
-	require.Len(testingT, recent.EdgePoints, 1)
-	require.Equal(testingT, "London", recent.EdgePoints[0].City)
-	require.Equal(testingT, "GB", recent.EdgePoints[0].Country)
+	require.Len(testingT, recent.Points, 2)
+	require.Equal(testingT, mountainViewPoint(2, 1), recent.Points[0], "Visits without edge coordinates show their IP city")
+	require.Equal(testingT, "London", recent.Points[1].City)
+	require.Equal(testingT, "GB", recent.Points[1].Country)
 	var limited api.LocationDistributionResponse
 	require.NoError(testingT, json.NewDecoder(getReport("locations?interval=all&limit=1&sort=unique_visitors").Body).Decode(&limited))
 	require.Len(testingT, limited.Locations, 1)
@@ -238,8 +240,9 @@ func TestTrafficIdentityIPGeolocationEnrichesHistoricalVisits(testingT *testing.
 	require.True(testingT, limited.UsesIPGeolocation, "Complete country totals use IP estimates outside the visible region limit")
 	require.NoError(testingT, json.NewDecoder(getReport("locations?interval=all&limit=1&sort=page_views").Body).Decode(&limited))
 	require.Equal(testingT, "US", limited.Locations[0].Country)
-	require.Len(testingT, limited.EdgePoints, 1)
-	require.Equal(testingT, "GB", limited.EdgePoints[0].Country, "An edge point stays available outside the visible region limit")
+	require.Len(testingT, limited.Points, 2)
+	require.Equal(testingT, mountainViewPoint(4, 1), limited.Points[0])
+	require.Equal(testingT, "GB", limited.Points[1].Country, "An edge point stays available outside the visible region limit")
 	var stats api.VisitStatsResponse
 	require.NoError(testingT, json.NewDecoder(getReport("stats?interval=all").Body).Decode(&stats))
 	require.Len(testingT, stats.RecentVisits, 6)
@@ -255,9 +258,9 @@ func TestTrafficIdentityIPGeolocationEnrichesHistoricalVisits(testingT *testing.
 	require.Len(testingT, rows, 9)
 	historical := rows[len(rows)-1]
 	require.Contains(testingT, historical, "Europe/London")
-	require.Contains(testingT, historical, "California, United States")
-	require.Contains(testingT, historical, ipgeo.AttributionURL)
-	require.Empty(testingT, historical[len(historical)-1], "An IP estimate has no confidence score")
+	require.Equal(testingT, []string{"Mountain View, California", "US", "California", "Mountain View", "ip_geo", ipgeo.AttributionURL, ""}, historical[len(historical)-7:], "An IP estimate names its city and has no confidence score")
+	gbVisit := rows[1:][slices.IndexFunc(rows[1:], func(row []string) bool { return slices.Contains(row, "GB") && !slices.Contains(row, "London") })]
+	require.Equal(testingT, []string{"United Kingdom", "GB", "", "", "edge_geo"}, gbVisit[len(gbVisit)-7:len(gbVisit)-2], "A conflicting IP estimate adds no city to a trusted edge country")
 }
 
 func TestTrafficIdentityLocationRollup(testingT *testing.T) {
@@ -305,7 +308,7 @@ func TestTrafficIdentityLocationRollup(testingT *testing.T) {
 	for _, sortOrder := range []string{"page_views", "unique_visitors"} {
 		var actual map[string]json.RawMessage
 		readReport("locations?interval=all&limit=1&sort="+sortOrder, &actual)
-		for _, field := range []string{"country_totals", "locations", "edge_points", "uses_ip_geolocation"} {
+		for _, field := range []string{"country_totals", "locations", "points", "uses_ip_geolocation"} {
 			require.NotEmpty(testingT, actual[field], field)
 			require.JSONEq(testingT, string(expected[field]), string(actual[field]), field)
 		}
@@ -325,8 +328,9 @@ func TestTrafficIdentityLocationRollup(testingT *testing.T) {
 	}
 	var partial api.LocationDistributionResponse
 	readReport("locations?interval=all&limit=1", &partial)
-	require.Len(testingT, partial.EdgePoints, 3)
-	require.Contains(testingT, partial.EdgePoints, api.LocationEdgePoint{
+	require.Len(testingT, partial.Points, 4)
+	require.Equal(testingT, mountainViewPoint(3, 1), partial.Points[0], "An unrecognized edge subdivision still accepts the IP city in the refined area")
+	require.Contains(testingT, partial.Points, api.LocationMapPoint{
 		LocationPoint: api.LocationPoint{
 			Label: "Toronto", Source: "edge_geo", Signal: "cloudflare:Toronto", City: "Toronto",
 			Latitude: 43.6532, Longitude: -79.3832, Confidence: 95, VisitCount: 1, UniqueVisitorCount: 1,
@@ -346,7 +350,7 @@ func TestTrafficIdentityLocationRollup(testingT *testing.T) {
 
 func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 	testingT.Run("bundled_subdivision_names", func(testingT *testing.T) {
-		database, err := ipgeo.Open(filepath.Join("..", "..", "configs", "geoip", "dbip-country-region.mmdb"))
+		database, err := ipgeo.Open(filepath.Join("..", "..", "configs", "geoip", "dbip-city.mmdb.gz"))
 		require.NoError(testingT, err)
 		visitor := storage.NewID()
 		report := readReviewedLocations(testingT, database, "", []model.SiteVisit{
@@ -384,8 +388,8 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 		})
 		require.Len(testingT, report.Locations, 1)
 		require.Empty(testingT, report.Locations[0].Region, "only the US country-only row makes the limit")
-		require.Len(testingT, report.EdgePoints, 1)
-		point := report.EdgePoints[0]
+		require.Len(testingT, report.Points, 1)
+		point := report.Points[0]
 		require.Equal(testingT, "Oakland", point.Label)
 		require.Empty(testingT, point.Region, "the trusted point did not report a region")
 		require.Equal(testingT, []api.LocationArea{{Country: "US", Region: "California"}}, point.Areas)
@@ -401,8 +405,8 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 		}
 		database := geolocationFixture(testingT)
 		report := readReviewedLocations(testingT, database, "&limit=1", visits)
-		require.Len(testingT, report.EdgePoints, 1)
-		point := report.EdgePoints[0]
+		require.Len(testingT, report.Points, 1)
+		point := report.Points[0]
 		require.Equal(testingT, "Oakland", point.Label)
 		require.Equal(testingT, "vercel:US:Oakland", point.Signal, "the signal and the label come from the same observation")
 		require.EqualValues(testingT, 4, point.VisitCount)
@@ -411,7 +415,7 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 		require.Equal(testingT, []api.LocationArea{{Country: "US"}, {Country: "US", Region: "California"}}, point.Areas)
 		slices.Reverse(visits)
 		reversed := readReviewedLocations(testingT, database, "&limit=1", visits)
-		require.Equal(testingT, report.EdgePoints, reversed.EdgePoints)
+		require.Equal(testingT, report.Points, reversed.Points)
 	})
 
 	testingT.Run("country_unresolved", func(testingT *testing.T) {
@@ -421,7 +425,7 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 			{VisitorID: visitor, IP: "9.9.9.9"},
 		})
 		require.Empty(testingT, report.CountryTotals)
-		require.Len(testingT, report.EdgePoints, 1)
+		require.Len(testingT, report.Points, 1)
 		require.Len(testingT, report.Locations, 2)
 		signals := map[string]string{}
 		for _, row := range report.Locations {
@@ -432,7 +436,52 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 			"edge_country_unresolved": "Country unresolved",
 			"missing_signal":          "Unknown location",
 		}, signals)
-		require.Equal(testingT, []api.LocationArea{}, report.EdgePoints[0].Areas)
+		require.Equal(testingT, []api.LocationArea{}, report.Points[0].Areas)
+	})
+
+	testingT.Run("ip_city_points_follow_the_counted_area", func(testingT *testing.T) {
+		visitor := storage.NewID()
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "", []model.SiteVisit{
+			{VisitorID: visitor, IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA"},
+			{VisitorID: visitor, IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA", GeoCity: "Mountain View"},
+			{VisitorID: visitor, IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA", GeoCity: "Oakland"},
+			{VisitorID: visitor, IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "NY"},
+			{VisitorID: visitor, IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "GB"},
+			{VisitorID: visitor, IP: "9.9.9.9"},
+		})
+		require.Equal(testingT, []api.LocationMapPoint{mountainViewPoint(2, 1)}, report.Points,
+			"Only visits whose IP city agrees with the counted region and any edge city add a point")
+		for _, row := range report.Locations {
+			require.NotEqual(testingT, "ip_geo", row.Source, row.Label)
+		}
+		require.True(testingT, report.UsesIPGeolocation, "IP city points need DB-IP attribution even when every row comes from the edge")
+	})
+
+	testingT.Run("ip_city_without_region", func(testingT *testing.T) {
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "", []model.SiteVisit{
+			{VisitorID: storage.NewID(), IP: "4.4.4.4", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "VA"},
+			{VisitorID: storage.NewID(), IP: "4.4.4.4", GeoSource: "cloudflare", GeoCountry: "T1"},
+			{VisitorID: storage.NewID(), IP: "4.4.4.4"},
+		})
+		require.Len(testingT, report.Points, 1, "An IP city without a region cannot confirm an edge region")
+		point := report.Points[0]
+		require.Equal(testingT, "Ashburn, United States", point.Label)
+		require.EqualValues(testingT, 2, point.VisitCount, "An unrecognized edge country lets the IP estimate supply the area and city")
+		require.Equal(testingT, []api.LocationArea{{Country: "US"}}, point.Areas)
+	})
+
+	testingT.Run("ip_city_shares_edge_coordinates", func(testingT *testing.T) {
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "", []model.SiteVisit{
+			{VisitorID: storage.NewID(), GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA", GeoCity: "Mountain View", GeoLatitude: 37.422, GeoLongitude: -122.085},
+			{VisitorID: storage.NewID(), IP: "8.8.8.8"},
+			{VisitorID: storage.NewID(), IP: "8.8.8.8"},
+		})
+		require.Len(testingT, report.Points, 1)
+		point := report.Points[0]
+		require.Equal(testingT, "mixed_geo", point.Source)
+		require.Equal(testingT, "Mountain View, California", point.Label)
+		require.Equal(testingT, 95, point.Confidence, "IP estimates do not dilute the trusted edge confidence")
+		require.Equal(testingT, []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 1}, {Source: "ip_geo", VisitCount: 2}}, point.SourceCounts)
 	})
 
 	testingT.Run("canonical_tie_before_limit", func(testingT *testing.T) {
@@ -474,6 +523,7 @@ func readReviewedLocations(testingT *testing.T, ipDatabase *ipgeo.Database, quer
 	return report
 }
 
+// geolocationFixture writes a gzip city snapshot. 8.8.8.0/24 and 4.4.4.0/24 carry city estimates; 4.4.4.0/24 has no region.
 func geolocationFixture(testingT *testing.T) *ipgeo.Database {
 	testingT.Helper()
 	writer, err := mmdbwriter.New(mmdbwriter.Options{
@@ -481,11 +531,15 @@ func geolocationFixture(testingT *testing.T) *ipgeo.Database {
 		Description: map[string]string{"en": "LoopAware integration test geolocation"},
 	})
 	require.NoError(testingT, err)
-	for _, fixture := range []struct{ prefix, code, country, region string }{
-		{"8.8.8.0/24", "US", "United States", "California"},
-		{"9.9.9.0/24", "ZZ", "Undefined", ""},
-		{"2606:4700::/32", "CA", "Canada", ""},
-		{"100.64.0.0/10", "US", "United States", "California"},
+	for _, fixture := range []struct {
+		prefix, code, country, region, city string
+		latitude, longitude                 float64
+	}{
+		{"8.8.8.0/24", "US", "United States", "California", "Mountain View", 37.422, -122.085},
+		{"4.4.4.0/24", "US", "United States", "", "Ashburn", 39.0438, -77.4874},
+		{"9.9.9.0/24", "ZZ", "Undefined", "", "", 0, 0},
+		{"2606:4700::/32", "CA", "Canada", "", "", 0, 0},
+		{"100.64.0.0/10", "US", "United States", "California", "", 0, 0},
 	} {
 		_, network, err := net.ParseCIDR(fixture.prefix)
 		require.NoError(testingT, err)
@@ -495,14 +549,74 @@ func geolocationFixture(testingT *testing.T) *ipgeo.Database {
 		if fixture.region != "" {
 			fields["subdivisions"] = mmdbtype.Slice{mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String(fixture.region)}}}
 		}
+		if fixture.city != "" {
+			fields["city"] = mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String(fixture.city)}}
+			fields["location"] = mmdbtype.Map{"latitude": mmdbtype.Float64(fixture.latitude), "longitude": mmdbtype.Float64(fixture.longitude)}
+		}
 		require.NoError(testingT, writer.Insert(network, fields))
 	}
-	file, err := os.Create(filepath.Join(testingT.TempDir(), "test.mmdb"))
+	file, err := os.Create(filepath.Join(testingT.TempDir(), "test.mmdb.gz"))
 	require.NoError(testingT, err)
-	_, err = writer.WriteTo(file)
+	compressed := gzip.NewWriter(file)
+	_, err = writer.WriteTo(compressed)
 	require.NoError(testingT, err)
+	require.NoError(testingT, compressed.Close())
 	require.NoError(testingT, file.Close())
 	database, err := ipgeo.Open(file.Name())
 	require.NoError(testingT, err)
 	return database
+}
+
+func mountainViewPoint(visits, visitors int64) api.LocationMapPoint {
+	return api.LocationMapPoint{
+		LocationPoint: api.LocationPoint{
+			Label: "Mountain View, California", Source: "ip_geo", Signal: ipgeo.AttributionURL,
+			Country: "US", Region: "California", City: "Mountain View", Latitude: 37.422, Longitude: -122.085,
+			VisitCount: visits, UniqueVisitorCount: visitors,
+			SourceCounts: []api.LocationSourceCount{{Source: "ip_geo", VisitCount: visits}},
+		},
+		Areas: []api.LocationArea{{Country: "US", Region: "California"}},
+	}
+}
+
+func TestTrafficIdentityVisitLocationsMatchIPCityPoints(testingT *testing.T) {
+	harness := newSiteTestHarness(testingT)
+	site := insertSite(testingT, harness.database, "Visit locations", testVisitOrigin, testUserEmailAddress)
+	now := time.Now().UTC()
+	for index, visit := range []model.SiteVisit{
+		{IP: "8.8.8.8"},
+		{IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA"},
+		{IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA", GeoCity: "Mountain View"},
+		{IP: "8.8.8.8", GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "NY"},
+	} {
+		visit.ID, visit.SiteID, visit.VisitorID = storage.NewID(), site.ID, storage.NewID()
+		visit.URL, visit.Path, visit.OccurredAt = testVisitOriginPage, "/page", now.Add(-time.Duration(index)*time.Minute)
+		require.NoError(testingT, harness.database.Create(&visit).Error)
+	}
+	provider := api.NewDatabaseSiteStatisticsProvider(harness.database).WithIPGeolocation(geolocationFixture(testingT))
+	handlers := api.NewSiteHandlers(harness.database, zap.NewNop(), testVisitOrigin, nil, provider, nil)
+	router := gin.New()
+	router.Use(func(context *gin.Context) {
+		context.Set(testSessionContextKey, &api.CurrentUser{Email: testUserEmailAddress, Role: api.RoleUser})
+	})
+	router.GET("/api/sites/:id/visits/export", handlers.ExportTraffic)
+	server := httptest.NewServer(router)
+	testingT.Cleanup(server.Close)
+	response, err := server.Client().Get(server.URL + "/api/sites/" + site.ID + "/visits/export?interval=all")
+	require.NoError(testingT, err)
+	defer response.Body.Close()
+	require.Equal(testingT, http.StatusOK, response.StatusCode)
+	rows, err := csv.NewReader(response.Body).ReadAll()
+	require.NoError(testingT, err)
+	require.Len(testingT, rows, 5)
+	locations := make([][]string, 0, 4)
+	for _, row := range rows[1:] {
+		locations = append(locations, row[len(row)-7:])
+	}
+	require.Equal(testingT, [][]string{
+		{"Mountain View, California", "US", "California", "Mountain View", "ip_geo", ipgeo.AttributionURL, ""},
+		{"Mountain View, California", "US", "California", "Mountain View", "ip_geo", ipgeo.AttributionURL, ""},
+		{"Mountain View, CA", "US", "CA", "Mountain View", "edge_geo", "cloudflare:US:CA:Mountain View", "80"},
+		{"NY, US", "US", "NY", "", "edge_geo", "cloudflare:US:NY", "80"},
+	}, locations, "Exports name the IP city that the map shows, and a trusted edge city keeps its edge evidence")
 }

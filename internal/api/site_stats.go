@@ -407,7 +407,7 @@ type LocationDistributionStat struct {
 	SourceCounts       []LocationSourceCount
 }
 
-// IsIPGeolocation identifies country and region estimates from the local database.
+// IsIPGeolocation identifies country, region, and city estimates from the local database.
 func (location LocationDistributionStat) IsIPGeolocation() bool {
 	return location.Source == locationSourceIPGeo
 }
@@ -1085,7 +1085,7 @@ func (provider *DatabaseSiteStatisticsProvider) locationDistribution(ctx context
 	rollup := locationRollup{
 		locations: make(map[string]*locationTally),
 		countries: make(map[string]*countryTally),
-		points:    make(map[edgePointKey]*edgePointTally),
+		points:    make(map[mapPointKey]*mapPointTally),
 	}
 	for rows.Next() {
 		var group struct {
@@ -1126,30 +1126,11 @@ func detailedSiteVisits(ctx context.Context, database *gorm.DB, siteID string, s
 }
 
 func inferVisitLocation(signals visitLocationSignals, ipDatabase *ipgeo.Database) (LocationDistributionStat, error) {
-	edgeGeoLocation, edgeGeoOK := inferEdgeGeoLocation(signals)
-	if edgeGeoOK && (edgeGeoLocation.Region != "" || edgeGeoLocation.City != "" || edgeGeoLocation.Confidence >= locationConfidenceEdgeCoordinate) {
-		return edgeGeoLocation, nil
+	geography, err := resolveVisitGeography(signals, ipDatabase)
+	if err != nil {
+		return LocationDistributionStat{}, err
 	}
-	if ipDatabase != nil {
-		area, found, err := ipDatabase.Lookup(signals.IP)
-		if err != nil {
-			return LocationDistributionStat{}, err
-		}
-		if found && (!edgeGeoOK || (edgeGeoLocation.Country == area.CountryCode && area.Region != "")) {
-			label := area.CountryName
-			if area.Region != "" {
-				label = area.Region + ", " + label
-			}
-			return LocationDistributionStat{
-				Label: label, Source: locationSourceIPGeo, Signal: ipgeo.AttributionURL,
-				Country: area.CountryCode, Region: area.Region,
-			}, nil
-		}
-	}
-	if edgeGeoOK {
-		return edgeGeoLocation, nil
-	}
-	return inferVisitLocationContext(signals), nil
+	return geography.visitLocation(signals), nil
 }
 
 func inferVisitLocationContext(signals visitLocationSignals) LocationDistributionStat {
