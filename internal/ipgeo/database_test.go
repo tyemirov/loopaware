@@ -2,6 +2,7 @@ package ipgeo_test
 
 import (
 	"compress/gzip"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,16 +94,28 @@ func TestLookupReturnsCityEstimates(t *testing.T) {
 	}
 }
 
-func TestLookupRejectsCityWithoutCoordinates(t *testing.T) {
+func cityRecord(latitude, longitude float64) mmdbtype.Map {
+	return mmdbtype.Map{
+		"country":  countryRecord("US", "United States"),
+		"city":     englishNames("Nowhere"),
+		"location": mmdbtype.Map{"latitude": mmdbtype.Float64(latitude), "longitude": mmdbtype.Float64(longitude)},
+	}
+}
+
+func TestLookupRejectsInvalidCityRecords(t *testing.T) {
 	database, err := ipgeo.Open(writeSnapshot(t, ipgeo.DatabaseType, []snapshotNetwork{
 		{prefix: "8.8.8.0/24", record: mmdbtype.Map{"country": countryRecord("US", "United States"), "city": englishNames("Mountain View")}},
 		{prefix: "1.1.1.0/24", record: mmdbtype.Map{
 			"country":  countryRecord("AU", "Australia"),
 			"location": mmdbtype.Map{"latitude": mmdbtype.Float64(-33.86), "longitude": mmdbtype.Float64(151.2)},
 		}},
+		{prefix: "4.4.4.0/24", record: cityRecord(91, 0)},
+		{prefix: "4.4.5.0/24", record: cityRecord(0, 181)},
+		{prefix: "4.4.6.0/24", record: cityRecord(math.NaN(), 0)},
+		{prefix: "4.4.7.0/24", record: cityRecord(0, math.NaN())},
 	}))
 	require.NoError(t, err)
-	for _, address := range []string{"8.8.8.8", "1.1.1.1"} {
+	for _, address := range []string{"8.8.8.8", "1.1.1.1", "4.4.4.4", "4.4.5.4", "4.4.6.4", "4.4.7.4"} {
 		_, found, lookupErr := database.Lookup(address)
 		require.ErrorContains(t, lookupErr, "decode public IP geolocation", address)
 		require.False(t, found, address)

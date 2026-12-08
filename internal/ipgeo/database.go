@@ -161,7 +161,9 @@ func (database *Database) Lookup(rawAddress string) (Area, bool, error) {
 		return Area{}, false, fmt.Errorf("decode public IP geolocation: a city requires its coordinates")
 	}
 	if city != "" {
-		if record.Location.Latitude < -90 || record.Location.Latitude > 90 || record.Location.Longitude < -180 || record.Location.Longitude > 180 {
+		// The positive range test also rejects NaN.
+		latitude, longitude := record.Location.Latitude, record.Location.Longitude
+		if !(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
 			return Area{}, false, fmt.Errorf("decode public IP geolocation: invalid city coordinates")
 		}
 		area.City, area.Latitude, area.Longitude = city, record.Location.Latitude, record.Location.Longitude

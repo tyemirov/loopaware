@@ -171,7 +171,8 @@ func resolveVisitGeography(signals visitLocationSignals, database *ipgeo.Databas
 		edge: edge, hasEdge: hasEdge, edgeArea: edgeArea, area: edgeArea, areaSource: locationSourceEdgeGeo,
 		hasEdgePoint: hasEdge && edgeLocationHasCoordinates(signals.GeoLatitude, signals.GeoLongitude),
 	}
-	if database == nil {
+	// Edge coordinates with an edge region leave nothing for an IP estimate to add.
+	if database == nil || (geography.hasEdgePoint && edgeArea.RegionCode != "") {
 		return geography, nil
 	}
 	estimate, found, err := database.Lookup(signals.IP)

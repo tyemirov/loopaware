@@ -484,6 +484,17 @@ func TestTrafficIdentityLocationsReview(testingT *testing.T) {
 		require.Equal(testingT, []api.LocationSourceCount{{Source: "edge_geo", VisitCount: 1}, {Source: "ip_geo", VisitCount: 2}}, point.SourceCounts)
 	})
 
+	testingT.Run("edge_resolved_visit_skips_the_ip_lookup", func(testingT *testing.T) {
+		report := readReviewedLocations(testingT, geolocationFixture(testingT), "", []model.SiteVisit{{
+			VisitorID: storage.NewID(), GeoSource: "cloudflare", GeoCountry: "US", GeoRegion: "CA", GeoCity: "Oakland",
+			GeoLatitude: 37.8044, GeoLongitude: -122.2712, IP: "5.5.5.5",
+		}})
+		require.False(testingT, report.UsesIPGeolocation)
+		require.Len(testingT, report.Points, 1)
+		require.Equal(testingT, "edge_geo", report.Points[0].Source)
+		require.Equal(testingT, []api.LocationArea{{Country: "US", Region: "California"}}, report.Points[0].Areas)
+	})
+
 	testingT.Run("canonical_tie_before_limit", func(testingT *testing.T) {
 		visitor := storage.NewID()
 		report := readReviewedLocations(testingT, nil, "&sort=unique_visitors&limit=1", []model.SiteVisit{
@@ -524,6 +535,7 @@ func readReviewedLocations(testingT *testing.T, ipDatabase *ipgeo.Database, quer
 }
 
 // geolocationFixture writes a gzip city snapshot. 8.8.8.0/24 and 4.4.4.0/24 carry city estimates; 4.4.4.0/24 has no region.
+// 5.5.5.0/24 holds a city without coordinates, so a lookup of it fails.
 func geolocationFixture(testingT *testing.T) *ipgeo.Database {
 	testingT.Helper()
 	writer, err := mmdbwriter.New(mmdbwriter.Options{
@@ -555,6 +567,12 @@ func geolocationFixture(testingT *testing.T) *ipgeo.Database {
 		}
 		require.NoError(testingT, writer.Insert(network, fields))
 	}
+	_, brokenNetwork, err := net.ParseCIDR("5.5.5.0/24")
+	require.NoError(testingT, err)
+	require.NoError(testingT, writer.Insert(brokenNetwork, mmdbtype.Map{
+		"country": mmdbtype.Map{"iso_code": mmdbtype.String("US"), "names": mmdbtype.Map{"en": mmdbtype.String("United States")}},
+		"city":    mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String("Nowhere")}},
+	}))
 	file, err := os.Create(filepath.Join(testingT.TempDir(), "test.mmdb.gz"))
 	require.NoError(testingT, err)
 	compressed := gzip.NewWriter(file)
