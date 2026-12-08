@@ -6509,23 +6509,33 @@
           return Math.max(minimum, Math.min(maximum, value));
         }
 
+        // Returns the free label top nearest the preferred position, or null when no free position
+        // stays within three label rows of it.
         function reserveLocationLabelBox(labelBoxes, labelLeft, preferredTop, labelWidth, labelHeight, mapHeight) {
-          var labelTop = clampNumber(preferredTop, 10, mapHeight - labelHeight - 10);
-          var labelBottom = labelTop + labelHeight;
+          var minimumTop = 10;
+          var maximumTop = mapHeight - labelHeight - 10;
+          var maximumShift = 3 * (labelHeight + 6);
           var labelRight = labelLeft + labelWidth;
+          var preferred = clampNumber(preferredTop, minimumTop, maximumTop);
+          var candidates = [preferred];
           labelBoxes.forEach(function(box) {
-            var overlapsX = labelLeft < box.right + 10 && labelRight > box.left - 10;
-            var overlapsY = labelTop < box.bottom + 6 && labelBottom > box.top - 6;
-            if (overlapsX && overlapsY) {
-              labelTop = clampNumber(box.bottom + 6, 10, mapHeight - labelHeight - 10);
-              labelBottom = labelTop + labelHeight;
-            }
+            candidates.push(box.bottom + 6, box.top - 6 - labelHeight);
+          });
+          var freeTops = candidates.filter(function(top) {
+            return top >= minimumTop && top <= maximumTop && Math.abs(top - preferred) <= maximumShift && !labelBoxes.some(function(box) {
+              return labelLeft < box.right + 10 && labelRight > box.left - 10
+                && top < box.bottom + 6 && top + labelHeight > box.top - 6;
+            });
+          });
+          if (freeTops.length === 0) return null;
+          var labelTop = freeTops.reduce(function(best, top) {
+            return Math.abs(top - preferred) < Math.abs(best - preferred) ? top : best;
           });
           labelBoxes.push({
             left: labelLeft,
             right: labelRight,
             top: labelTop,
-            bottom: labelBottom
+            bottom: labelTop + labelHeight
           });
           return labelTop;
         }
@@ -6541,9 +6551,9 @@
         /** @typedef {{source: string, visit_count: number}} GeographySourceCount */
         /** @typedef {LocationCounts & {source: string, signal: string, country: string, region: string, city: string, latitude: number, longitude: number, confidence: number, source_counts?: GeographySourceCount[]}} LocationPoint */
         /** @typedef {{country: string, region: string}} LocationArea */
-        /** @typedef {LocationPoint & {areas: LocationArea[]}} LocationEdgePoint */
+        /** @typedef {LocationPoint & {areas: LocationArea[]}} LocationMapPoint */
         /** @typedef {LocationCounts & {country: string}} LocationCountryTotal */
-        /** @typedef {{locations: LocationPoint[], country_totals: LocationCountryTotal[], edge_points: LocationEdgePoint[], uses_ip_geolocation: boolean}} LocationsReport */
+        /** @typedef {{locations: LocationPoint[], country_totals: LocationCountryTotal[], points: LocationMapPoint[], uses_ip_geolocation: boolean}} LocationsReport */
 
         function hasLocationCounts(entry) {
           return entry && typeof entry.label === 'string' && entry.label.length > 0
@@ -6551,13 +6561,31 @@
             && Number.isSafeInteger(entry.unique_visitor_count) && entry.unique_visitor_count >= 0;
         }
 
-        function hasLocationRow(entry) {
-          if (!hasLocationCounts(entry)) return false;
-          if (locationContextSources.has(entry.source)) return typeof entry.signal === 'string';
+        function hasGeographySources(entry) {
           return (geographySources.has(entry.source) || entry.source === 'mixed_geo')
             && Array.isArray(entry.source_counts) && entry.source_counts.length > 0
             && entry.source_counts.every(function(item) {
               return item && geographySources.has(item.source) && Number.isSafeInteger(item.visit_count) && item.visit_count > 0;
+            });
+        }
+
+        function hasLocationRow(entry) {
+          if (!hasLocationCounts(entry)) return false;
+          if (locationContextSources.has(entry.source)) return typeof entry.signal === 'string';
+          return hasGeographySources(entry);
+        }
+
+        // Trusted edge and mixed points carry the edge confidence. IP city estimates carry none.
+        function hasMapPoint(entry) {
+          return hasLocationCounts(entry) && hasGeographySources(entry)
+            && [entry.signal, entry.country, entry.region, entry.city].every(function(value) { return typeof value === 'string'; })
+            && Number.isFinite(entry.latitude) && Math.abs(entry.latitude) <= 90
+            && Number.isFinite(entry.longitude) && Math.abs(entry.longitude) <= 180
+            && Number.isInteger(entry.confidence)
+            && (entry.source === 'ip_geo' ? entry.confidence === 0 && entry.city.length > 0 : entry.confidence > 0)
+            && Array.isArray(entry.areas) && entry.areas.every(function(area) {
+              return area && typeof area.country === 'string' && /^[A-Z]{2}$/.test(area.country)
+                && typeof area.region === 'string';
             });
         }
 
@@ -6568,17 +6596,7 @@
             || !Array.isArray(payload.country_totals) || !payload.country_totals.every(function(entry) {
               return hasLocationCounts(entry) && typeof entry.country === 'string' && /^[A-Z]{2}$/.test(entry.country);
             })
-            || !Array.isArray(payload.edge_points) || !payload.edge_points.every(function(entry) {
-              return hasLocationCounts(entry) && entry.source === 'edge_geo'
-                && [entry.signal, entry.country, entry.region, entry.city].every(function(value) { return typeof value === 'string'; })
-                && Number.isFinite(entry.latitude) && Math.abs(entry.latitude) <= 90
-                && Number.isFinite(entry.longitude) && Math.abs(entry.longitude) <= 180
-                && Number.isInteger(entry.confidence)
-                && Array.isArray(entry.areas) && entry.areas.every(function(area) {
-                  return area && typeof area.country === 'string' && /^[A-Z]{2}$/.test(area.country)
-                    && typeof area.region === 'string';
-                });
-            })) {
+            || !Array.isArray(payload.points) || !payload.points.every(hasMapPoint)) {
             throw new Error('Could not load the locations report. The response was invalid.');
           }
           return payload;
@@ -6614,15 +6632,15 @@
           if (!locationsMap) return;
           locationsMap.innerHTML = '';
           if (report.locations.length === 0 && report.country_totals.length === 0
-            && report.edge_points.length === 0 && !report.uses_ip_geolocation) {
+            && report.points.length === 0 && !report.uses_ip_geolocation) {
             renderChartMessage(locationsMap, locationsPlaceholder);
             return;
           }
 
           var mappedCountries = report.country_totals.filter(function(entry) { return locationCountryPaths.has(entry.country); });
-          if (mappedCountries.length > 0 || report.edge_points.length > 0) {
+          if (mappedCountries.length > 0 || report.points.length > 0) {
             var maximumCountryViews = Math.max(1, ...report.country_totals.map(function(entry) { return entry.visit_count; }));
-            renderLocationMap(report.edge_points, mappedCountries, maximumCountryViews);
+            renderLocationMap(report.points, mappedCountries, maximumCountryViews);
           }
 
           appendLocationList(report.locations.filter(function(entry) { return !locationContextSources.has(entry.source); }),
@@ -6653,12 +6671,19 @@
           }
         }
 
-        /** @param {LocationPoint} entry */
-        function locationMarkerDescription(entry) {
-          return entry.label + ' · ' + locationCountSummary(entry) + ' · Trusted edge · Confidence ' + entry.confidence;
+        /** @param {LocationMapPoint} entry */
+        function locationMarkerEvidence(entry) {
+          if (entry.source === 'ip_geo') return 'IP estimate';
+          if (entry.source === 'mixed_geo') return 'Trusted edge and IP estimate · Edge confidence ' + entry.confidence;
+          return 'Trusted edge · Confidence ' + entry.confidence;
         }
 
-        /** @param {LocationPoint[]} plotted @param {LocationCountryTotal[]} countries @param {number} maximumCountryViews */
+        /** @param {LocationMapPoint} entry */
+        function locationMarkerDescription(entry) {
+          return entry.label + ' · ' + locationCountSummary(entry) + ' · ' + locationMarkerEvidence(entry);
+        }
+
+        /** @param {LocationMapPoint[]} plotted @param {LocationCountryTotal[]} countries @param {number} maximumCountryViews */
         function renderLocationMap(plotted, countries, maximumCountryViews) {
           var maximum = Math.max(1, ...plotted.map(function(entry) { return entry.visit_count; }));
           var namespace = 'http://www.w3.org/2000/svg';
@@ -6746,12 +6771,10 @@
             var labelWidth = clampNumber(markerLabel.length * 6.5 + 18, 58, 130);
             var labelLeft = clampNumber(bubbleX - (labelWidth / 2), 8, mapWidth - labelWidth - 8);
             var labelPreferredTop = bubbleY < mapHeight * 0.52 ? bubbleY + radius + labelGap : bubbleY - radius - labelHeight - labelGap;
+            // A marker whose label cannot fit without overlap keeps its bubble and accessible title.
             var labelTop = reserveLocationLabelBox(labelBoxes, labelLeft, labelPreferredTop, labelWidth, labelHeight, mapHeight);
             var labelCenterX = labelLeft + (labelWidth / 2);
-            var labelCenterY = labelTop + (labelHeight / 2);
-            var labelTextX = labelCenterX;
-            var connectorEndY = labelCenterY < bubbleY ? labelTop + labelHeight : labelTop;
-            var connectorStartY = labelCenterY < bubbleY ? bubbleY - radius : bubbleY + radius;
+            var labelCenterY = labelTop === null ? bubbleY : labelTop + (labelHeight / 2);
             var group = document.createElementNS(namespace, 'g');
             group.setAttribute('class', 'traffic-map__marker');
             group.setAttribute('data-location', labelText);
@@ -6767,13 +6790,15 @@
             accessibleLabels.push(title.textContent);
             group.appendChild(title);
 
-            var connector = document.createElementNS(namespace, 'line');
-            connector.setAttribute('class', 'traffic-map__connector');
-            connector.setAttribute('x1', bubbleX.toFixed(2));
-            connector.setAttribute('y1', connectorStartY.toFixed(2));
-            connector.setAttribute('x2', labelCenterX.toFixed(2));
-            connector.setAttribute('y2', connectorEndY.toFixed(2));
-            group.appendChild(connector);
+            if (labelTop !== null) {
+              var connector = document.createElementNS(namespace, 'line');
+              connector.setAttribute('class', 'traffic-map__connector');
+              connector.setAttribute('x1', bubbleX.toFixed(2));
+              connector.setAttribute('y1', (labelCenterY < bubbleY ? bubbleY - radius : bubbleY + radius).toFixed(2));
+              connector.setAttribute('x2', labelCenterX.toFixed(2));
+              connector.setAttribute('y2', (labelCenterY < bubbleY ? labelTop + labelHeight : labelTop).toFixed(2));
+              group.appendChild(connector);
+            }
 
             var circle = document.createElementNS(namespace, 'circle');
             circle.setAttribute('class', 'traffic-map__bubble');
@@ -6808,36 +6833,38 @@
             countLabel.textContent = count.toString();
             group.appendChild(countLabel);
 
-            var labelBox = document.createElementNS(namespace, 'rect');
-            labelBox.setAttribute('class', 'traffic-map__label-box');
-            labelBox.setAttribute('x', labelLeft.toFixed(2));
-            labelBox.setAttribute('y', labelTop.toFixed(2));
-            labelBox.setAttribute('width', labelWidth.toFixed(2));
-            labelBox.setAttribute('height', String(labelHeight));
-            labelBox.setAttribute('rx', '11');
-            labelBox.setAttribute('data-location', labelText);
-            labelBox.setAttribute('data-location-source', source);
-            labelBox.setAttribute('data-location-signal', signal);
-            labelBox.setAttribute('data-location-country', country);
-            labelBox.setAttribute('data-location-region', region);
-            labelBox.setAttribute('data-location-city', city);
-            labelBox.setAttribute('data-location-confidence', String(confidence));
-            group.appendChild(labelBox);
+            if (labelTop !== null) {
+              var labelBox = document.createElementNS(namespace, 'rect');
+              labelBox.setAttribute('class', 'traffic-map__label-box');
+              labelBox.setAttribute('x', labelLeft.toFixed(2));
+              labelBox.setAttribute('y', labelTop.toFixed(2));
+              labelBox.setAttribute('width', labelWidth.toFixed(2));
+              labelBox.setAttribute('height', String(labelHeight));
+              labelBox.setAttribute('rx', '11');
+              labelBox.setAttribute('data-location', labelText);
+              labelBox.setAttribute('data-location-source', source);
+              labelBox.setAttribute('data-location-signal', signal);
+              labelBox.setAttribute('data-location-country', country);
+              labelBox.setAttribute('data-location-region', region);
+              labelBox.setAttribute('data-location-city', city);
+              labelBox.setAttribute('data-location-confidence', String(confidence));
+              group.appendChild(labelBox);
 
-            var label = document.createElementNS(namespace, 'text');
-            label.setAttribute('class', 'traffic-map__bubble-label');
-            label.setAttribute('x', labelTextX.toFixed(2));
-            label.setAttribute('y', labelCenterY.toFixed(2));
-            label.setAttribute('text-anchor', 'middle');
-            label.setAttribute('data-location', labelText);
-            label.setAttribute('data-location-source', source);
-            label.setAttribute('data-location-signal', signal);
-            label.setAttribute('data-location-country', country);
-            label.setAttribute('data-location-region', region);
-            label.setAttribute('data-location-city', city);
-            label.setAttribute('data-location-confidence', String(confidence));
-            label.textContent = markerLabel;
-            group.appendChild(label);
+              var label = document.createElementNS(namespace, 'text');
+              label.setAttribute('class', 'traffic-map__bubble-label');
+              label.setAttribute('x', labelCenterX.toFixed(2));
+              label.setAttribute('y', labelCenterY.toFixed(2));
+              label.setAttribute('text-anchor', 'middle');
+              label.setAttribute('data-location', labelText);
+              label.setAttribute('data-location-source', source);
+              label.setAttribute('data-location-signal', signal);
+              label.setAttribute('data-location-country', country);
+              label.setAttribute('data-location-region', region);
+              label.setAttribute('data-location-city', city);
+              label.setAttribute('data-location-confidence', String(confidence));
+              label.textContent = markerLabel;
+              group.appendChild(label);
+            }
 
             svg.appendChild(group);
           });
@@ -6847,6 +6874,9 @@
           var mapNotes = [];
           if (countries.length > 0) mapNotes.push('Country shading shows page views across the selected interval.');
           if (plotted.length > 0) mapNotes.push('Bubble size shows page views.');
+          if (plotted.some(function(entry) { return entry.source !== 'edge_geo'; })) {
+            mapNotes.push('Cities from IP addresses are estimates.');
+          }
           var mapNote = document.createElement('p');
           mapNote.className = 'text-muted small px-2 mb-2';
           mapNote.textContent = mapNotes.join(' ');
