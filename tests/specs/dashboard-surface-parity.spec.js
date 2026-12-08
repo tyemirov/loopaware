@@ -5,6 +5,7 @@ import { test, expect } from '@playwright/test';
 import { resolveTestConfig } from '../helpers/config.js';
 import { buildAdminUser, buildUniqueEmail, buildUniqueName, buildUniqueOrigin, createTestSite, openDashboard, selectSite } from '../helpers/fixtures.js';
 import { buildSessionCookie } from '../helpers/auth.js';
+import { captureLocatorScreenshot, ensureScreenshotDirectory } from '../helpers/screenshot.js';
 import { fetchPortfolioTrafficReportSchedule, savePortfolioTrafficReportSchedule } from '../helpers/api.js';
 
 const config = resolveTestConfig();
@@ -12,6 +13,19 @@ const admin = buildAdminUser(config);
 const locationRollup = JSON.parse(readFileSync(new URL('../fixtures/location-rollup.json', import.meta.url), 'utf8'));
 const losAngelesPoint = locationRollup.points.find(point => point.city === 'Los Angeles');
 const ipCityPoint = locationRollup.points.find(point => point.source === 'ip_geo');
+
+/** Reads each body row of the Locations table as [location, source pill, unique visitors, page views]. */
+async function readLocationTable(panel) {
+  const table = panel.getByRole('table', { name: 'Locations' });
+  await expect(table).toBeVisible();
+  await expect(table.locator('thead th')).toHaveText(['Location', 'Unique visitors', 'Page views']);
+  return table.locator('tbody tr').evaluateAll(rows => rows.map(row => {
+    const pill = row.querySelector('.traffic-locations__source');
+    const label = row.querySelector('.traffic-locations__label');
+    if (!label) return [row.textContent.trim()];
+    return [label.textContent, pill ? pill.textContent : '', ...[...row.querySelectorAll('td')].map(cell => cell.textContent)];
+  }));
+}
 
 test('mobile world map displays one escaped Unicode selection label at phone width', async ({ page }, testInfo) => {
   const compile = name => stripTypeScriptTypes(readFileSync(new URL(`../../mobile/src/${name}.ts`, import.meta.url), 'utf8'));
@@ -56,10 +70,9 @@ test('world map shades every reported country and plots edge points and IP city 
   await expect(canada).toHaveAttribute('data-visit-count', '1');
   expect(Number(await unitedStates.getAttribute('fill-opacity'))).toBeGreaterThan(Number(await canada.getAttribute('fill-opacity')));
   await expect(map).toHaveAccessibleName(/Canada · 1 unique visitor · 1 page view/);
-  const regions = locationsPanel.getByRole('list', { name: 'Locations by area' });
-  await expect(regions.getByRole('listitem')).toHaveText([
-    'California, United States · 2 unique visitors · 4 page views · Trusted edge: 2 page views · IP estimate: 2 page views'
-  ]);
+  expect(await readLocationTable(locationsPanel)).toEqual([['California, United States', 'Edge + IP', '2', '4']]);
+  await expect(locationsPanel.locator('.traffic-locations__source[data-source="mixed_geo"]'))
+    .toHaveAttribute('title', 'Trusted edge: 2 page views · IP estimate: 2 page views');
 
   await expect(map.locator('.traffic-map__marker')).toHaveCount(3);
   const mountainView = map.locator('circle[data-location-city="Mountain View"]');
@@ -87,7 +100,7 @@ test('world map shades every reported country and plots edge points and IP city 
   await testInfo.attach('map-location-precision', { body: await locationsPanel.screenshot(), contentType: 'image/png' });
 });
 
-test('web map keeps a trusted point and separates unresolved and missing location context', async ({ page }) => {
+test('web map keeps a trusted point and lists unresolved and missing location context below it', async ({ page }) => {
   const site = await createTestSite(config, buildSessionCookie(config, admin), {
     name: buildUniqueName('Location signals'), allowedOrigin: buildUniqueOrigin('location-signals'), ownerEmail: config.adminEmail,
   });
@@ -112,58 +125,99 @@ test('web map keeps a trusted point and separates unresolved and missing locatio
   const map = locations.getByRole('img', { name: /Visitor location map/ });
   await expect(map.locator('.traffic-map__marker')).toHaveCount(1);
   await expect(map.locator('.traffic-map__country')).toHaveCount(0);
-  const rows = locations.getByRole('list', { name: 'Location context' }).getByRole('listitem');
-  await expect(rows).toHaveText([
-    'Country unresolved · 1 unique visitor · 1 page view',
-    'Unknown location · 1 unique visitor · 1 page view',
+  expect(await readLocationTable(locations)).toEqual([
+    ['Not on the map'],
+    ['Country unresolved', '', '1', '1'],
+    ['Unknown location', '', '1', '1'],
   ]);
 });
 
-for (const includeIPRow of [true, false]) {
-  test(`web map preserves country counts, context, and DB-IP credit with visible IP rows=${includeIPRow}`, async ({ page }) => {
-    const site = await createTestSite(config, buildSessionCookie(config, admin), {
-      name: buildUniqueName('Map precision'), allowedOrigin: buildUniqueOrigin('map-precision'), ownerEmail: config.adminEmail,
-    });
-    const california = locationRollup.locations[0];
-    const weakHints = [
-      { ...california, label: 'Japan', source: 'locale', signal: 'JP', country: 'JP', region: '', latitude: 36, longitude: 138, confidence: 35, source_counts: [] },
-      { ...california, label: 'London', source: 'timezone', signal: 'Europe/London', country: 'GB', region: '', latitude: 51.5072, longitude: -0.1276, confidence: 60, source_counts: [] },
-    ];
-    const area = includeIPRow
-      ? { ...california, source: 'ip_geo', source_counts: [{ source: 'ip_geo', visit_count: 4 }] }
-      : { ...california, source: 'edge_geo', signal: 'cloudflare:US:CA', source_counts: [{ source: 'edge_geo', visit_count: 4 }] };
-    await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: {
-      ...locationRollup,
-      site_id: site.id,
-      interval: 'all',
-      limit: 3,
-      locations: [area, ...weakHints],
-      country_totals: [...locationRollup.country_totals, { country: 'SG', label: 'Singapore', visit_count: 2, unique_visitor_count: 1 }],
-      points: []
-    } }));
-    await openDashboard(page, config, admin);
-    await selectSite(page, site.id);
-    await page.locator('#dashboard-section-tab-traffic').click();
-    const locationsPanel = page.locator('#locations-map');
-    const map = locationsPanel.getByRole('img', { name: /Visitor location map/ });
-    await expect(map).toBeVisible();
-    await expect(map).toHaveAttribute('data-map-source', 'natural-earth-110m');
-    await expect(map.locator('.traffic-map__country')).toHaveCount(2);
-    await expect(map.locator('.traffic-map__marker')).toHaveCount(0);
-    await expect(locationsPanel).toContainText('Country shading shows page views across the selected interval.');
-    await expect(locationsPanel.getByRole('list', { name: 'Countries without map outlines' })).toContainText('Singapore · 1 unique visitor · 2 page views');
-    const context = locationsPanel.getByRole('list', { name: 'Location context' });
-    await expect(context).toContainText('Browser language region: Japan');
-    await expect(context).toContainText('Browser timezone: Europe/London');
-    const regions = locationsPanel.getByRole('list', { name: 'Locations by area' });
-    const source = includeIPRow ? 'IP estimate' : 'Trusted edge';
-    await expect(regions).toContainText(`California, United States · 2 unique visitors · 4 page views · ${source}: 4 page views`);
-    const attribution = locationsPanel.getByRole('link', { name: 'IP geolocation by DB-IP' });
-    await expect(attribution).toHaveAttribute('href', 'https://db-ip.com');
-    await expect(attribution).toHaveCSS('font-size', '10px');
-    await expect(attribution).toBeVisible();
+test('web Locations table ranks areas with source pills and lists browser signals apart', async ({ page }, testInfo) => {
+  const site = await createTestSite(config, buildSessionCookie(config, admin), {
+    name: buildUniqueName('Map precision'), allowedOrigin: buildUniqueOrigin('map-precision'), ownerEmail: config.adminEmail,
   });
-}
+  const california = locationRollup.locations[0];
+  const area = (label, country, region, source, visitors, views) => ({
+    ...california, label, country, region, source, signal: source === 'edge_geo' ? 'cloudflare' : 'https://db-ip.com',
+    unique_visitor_count: visitors, visit_count: views, source_counts: [{ source, visit_count: views }],
+  });
+  const weakHints = [
+    { ...california, label: 'Japan', source: 'locale', signal: 'JP', country: 'JP', region: '', latitude: 36, longitude: 138, confidence: 35, unique_visitor_count: 9, visit_count: 1294, source_counts: [] },
+    { ...california, label: 'London', source: 'timezone', signal: 'Europe/London', country: 'GB', region: '', latitude: 51.5072, longitude: -0.1276, confidence: 60, unique_visitor_count: 1, visit_count: 1, source_counts: [] },
+    { ...california, label: 'Local network', source: 'network', signal: 'private_ip', country: '', region: '', confidence: 0, unique_visitor_count: 1, visit_count: 1, source_counts: [] },
+  ];
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: {
+    ...locationRollup,
+    site_id: site.id,
+    interval: 'all',
+    limit: 10,
+    locations: [
+      area('California, United States', 'US', 'California', 'ip_geo', 5, 841),
+      area('New York, United States', 'US', 'New York', 'edge_geo', 5, 10),
+      area('Singapore', 'SG', '', 'ip_geo', 1, 2),
+      ...weakHints,
+    ],
+    country_totals: [...locationRollup.country_totals, { country: 'SG', label: 'Singapore', visit_count: 2, unique_visitor_count: 1 }],
+    points: [ipCityPoint]
+  } }));
+  await openDashboard(page, config, admin, { localStorage: { loopaware_public_theme: 'dark' } });
+  await selectSite(page, site.id);
+  await page.locator('#dashboard-section-tab-traffic').click();
+  const locationsPanel = page.locator('#locations-map');
+  const map = locationsPanel.getByRole('img', { name: /Visitor location map/ });
+  await expect(map).toBeVisible();
+  await expect(map.locator('.traffic-map__country')).toHaveCount(2);
+  await expect(map.locator('.traffic-map__marker')).toHaveCount(1);
+  await expect(locationsPanel).toContainText('Country shading shows page views across the selected interval.');
+  await expect(locationsPanel.getByRole('list')).toHaveCount(0);
+  expect(await readLocationTable(locationsPanel)).toEqual([
+    ['California, United States', 'IP estimate', '5', '841'],
+    ['New York, United States', 'Edge', '5', '10'],
+    ['Singapore', 'IP estimate', '1', '2'],
+    ['Not on the map'],
+    ['Japan', 'Browser language', '9', '1,294'],
+    ['Europe/London', 'Browser time zone', '1', '1'],
+    ['Local network', '', '1', '1'],
+  ]);
+  const attribution = locationsPanel.getByRole('link', { name: 'IP geolocation by DB-IP' });
+  await expect(attribution).toHaveAttribute('href', 'https://db-ip.com');
+  await expect(attribution).toHaveCSS('font-size', '10px');
+  await expect(attribution).toBeVisible();
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const table = locationsPanel.getByRole('table', { name: 'Locations' });
+    expect(await table.evaluate(element => element.getBoundingClientRect().right)).toBeLessThanOrEqual(width);
+    await captureLocatorScreenshot(locationsPanel, ensureScreenshotDirectory(testInfo), `locations-table-dark-${width}`);
+  }
+});
+
+test('web Locations panel lists signals without a map and shows the placeholder without data', async ({ page }) => {
+  const site = await createTestSite(config, buildSessionCookie(config, admin), {
+    name: buildUniqueName('Unmapped locations'), allowedOrigin: buildUniqueOrigin('unmapped-locations'), ownerEmail: config.adminEmail,
+  });
+  const california = locationRollup.locations[0];
+  let report = {
+    ...locationRollup,
+    site_id: site.id,
+    interval: 'all',
+    uses_ip_geolocation: false,
+    locations: [{ ...california, label: 'Japan', source: 'locale', signal: 'JP', country: 'JP', region: '', confidence: 35, source_counts: [] }],
+    country_totals: [],
+    points: []
+  };
+  await page.route(`**/api/sites/${site.id}/visits/locations*`, route => route.fulfill({ json: report }));
+  await openDashboard(page, config, admin);
+  await selectSite(page, site.id);
+  await page.locator('#dashboard-section-tab-traffic').click();
+  const locationsPanel = page.locator('#locations-map');
+  expect(await readLocationTable(locationsPanel)).toEqual([['Not on the map'], ['Japan', 'Browser language', '2', '4']]);
+  await expect(locationsPanel.locator('svg')).toHaveCount(0);
+
+  report = { ...report, locations: [] };
+  await page.locator('label[for="traffic-interval-7days"]').click();
+  await expect(locationsPanel).toHaveText('No location data yet.');
+  await expect(locationsPanel.getByRole('link', { name: 'IP geolocation by DB-IP' })).toHaveCount(0);
+});
 
 test('web map keeps dense IP city labels apart and explains mixed evidence', async ({ page }, testInfo) => {
   const site = await createTestSite(config, buildSessionCookie(config, admin), {

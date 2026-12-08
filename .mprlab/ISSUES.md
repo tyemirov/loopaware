@@ -4082,6 +4082,12 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I082] (P1) {I081} Replace the text lists below the web location map with a Locations table.
+  Evidence: Below the web location map, the Locations panel prints three text lists: Locations by area, for example `California, United States · 5 unique visitors · 841 page views · IP estimate: 841 page views`, Countries without map outlines, and Location context. These lines repeat the counts in long, hard-to-read strings.
+  Requirements: Show the ranked areas in one table below the map with unique visitor and page view columns, as the mobile Locations table does. Mark the evidence of each area with a pill: `Edge`, `IP estimate`, or `Edge + IP`. List browser language, browser time zone, local network, and unknown location rows in a separate `Not on the map` group. Keep the map caption and the DB-IP attribution. Show the table without the map when nothing maps, and show the locations placeholder when the report is empty.
+  Validation: Browser tests confirm the table rows, pills, column counts, signal group, narrow-width fit, attribution, and the placeholder.
+  Resolution: The web Locations panel renders the map, its caption, a `Locations` table, and the DB-IP attribution. The table ranks areas in report order with source pills and puts browser and network signals under `Not on the map`; the mixed-source pill lists the page views of each source on hover. Countries without an outline appear through their area rows. Surface-parity and dashboard browser tests cover the table at 375 and 1280 pixels, the table-only state, and the placeholder; `docs/dashboard.md` describes the table.
+
 - [x] [I081] (P1) {F028,B189} Show city-level IP estimates on the location maps.
   Evidence: The location maps shade only countries for most traffic. F028 projects the DB-IP IP to City Lite source to country and first-level region, so the bundled snapshot discards the city names and coordinates of the source. Before F028, map points came from browser time zones placed at each zone's reference city, so all visitors on `America/New_York` appeared at New York.
   Requirements: Keep the English city name and coordinates of each DB-IP network in the bundled snapshot. Add a map point for each IP-estimated city that agrees with the counted area, labeled as an IP estimate. Keep trusted edge coordinates as the preferred point source. Show city-level IP estimates in web, mobile, the traffic export location label, the privacy page, and the documentation.

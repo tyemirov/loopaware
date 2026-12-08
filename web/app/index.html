@@ -380,6 +380,64 @@
       .traffic-map__attribution {
         font-size: 0.625rem;
       }
+      .traffic-locations {
+        --bs-table-bg: transparent;
+        --bs-table-color: var(--bs-body-color);
+        font-variant-numeric: tabular-nums;
+        table-layout: fixed;
+      }
+      .traffic-locations__count {
+        width: 7.5rem;
+      }
+      .traffic-locations > :not(caption) > * > * {
+        padding: 0.375rem 0.5rem;
+      }
+      .traffic-locations thead th {
+        border-bottom: var(--bs-border-width) solid rgba(var(--bs-body-color-rgb), 0.14);
+        color: var(--bs-secondary-color);
+        font-weight: 500;
+      }
+      .traffic-locations tbody tr + tr > * {
+        border-top: var(--bs-border-width) solid rgba(var(--bs-body-color-rgb), 0.07);
+      }
+      .traffic-locations__group > th {
+        color: var(--bs-secondary-color);
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        padding-top: 0.875rem !important;
+        text-transform: uppercase;
+      }
+      .traffic-locations__name {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.125rem 0.5rem;
+        min-width: 0;
+      }
+      .traffic-locations__label {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .traffic-locations__source {
+        flex: 0 0 auto;
+        border: var(--bs-border-width) solid rgba(var(--bs-body-color-rgb), 0.2);
+        border-radius: 999px;
+        color: var(--bs-secondary-color);
+        font-size: 0.68rem;
+        line-height: 1.5;
+        padding: 0 0.5rem;
+        white-space: nowrap;
+      }
+      .traffic-locations__source[data-source="ip_geo"] {
+        border-color: rgba(var(--bs-info-rgb), 0.5);
+        color: var(--bs-info-text-emphasis);
+      }
+      .traffic-locations__source[data-source="edge_geo"],
+      .traffic-locations__source[data-source="mixed_geo"] {
+        border-color: rgba(var(--bs-primary-rgb), 0.5);
+        color: var(--bs-primary-text-emphasis);
+      }
       .traffic-map__grid {
         stroke: rgba(var(--bs-body-color-rgb), 0.12);
         stroke-width: 1;
@@ -431,6 +489,9 @@
         }
         .traffic-map svg {
           height: 14rem;
+        }
+        .traffic-locations__count {
+          width: 4.75rem;
         }
       }
       body.logging-out main,
@@ -6545,6 +6606,13 @@
           ['ip_geo', 'IP estimate']
         ]);
         var locationContextSources = new Set(['timezone', 'locale', 'network', 'unknown']);
+        var locationSourcePills = new Map([
+          ['edge_geo', 'Edge'],
+          ['ip_geo', 'IP estimate'],
+          ['mixed_geo', 'Edge + IP'],
+          ['locale', 'Browser language'],
+          ['timezone', 'Browser time zone']
+        ]);
         var ipGeolocationAttributionURL = 'https://db-ip.com';
 
         /** @typedef {{label: string, visit_count: number, unique_visitor_count: number}} LocationCounts */
@@ -6599,7 +6667,12 @@
             || !Array.isArray(payload.points) || !payload.points.every(hasMapPoint)) {
             throw new Error('Could not load the locations report. The response was invalid.');
           }
-          return payload;
+          return {
+            locations: payload.locations,
+            country_totals: payload.country_totals,
+            points: payload.points,
+            uses_ip_geolocation: payload.uses_ip_geolocation
+          };
         }
 
         function locationPageViews(count) {
@@ -6612,53 +6685,113 @@
             + ' · ' + locationPageViews(entry.visit_count);
         }
 
-        function appendLocationList(entries, name, formatEntry) {
-          if (entries.length === 0) return;
-          var list = document.createElement('ul');
-          list.className = 'list-unstyled text-muted small px-2 mb-2';
-          list.setAttribute('role', 'list');
-          list.setAttribute('aria-label', name);
-          entries.forEach(function(entry) {
-            var item = document.createElement('li');
-            item.className = 'mb-1';
-            item.textContent = formatEntry(entry);
-            list.appendChild(item);
+        /** @param {number} count */
+        function formatLocationCount(count) {
+          return count.toLocaleString('en-US');
+        }
+
+        /** @param {LocationPoint} entry */
+        function locationRowName(entry) {
+          return entry.source === 'timezone' ? entry.signal : entry.label;
+        }
+
+        /** @param {HTMLTableSectionElement} body @param {LocationPoint} entry */
+        function appendLocationTableRow(body, entry) {
+          var row = document.createElement('tr');
+          row.setAttribute('data-location-source', entry.source);
+          var nameCell = document.createElement('th');
+          nameCell.scope = 'row';
+          nameCell.className = 'fw-normal';
+          var name = document.createElement('div');
+          name.className = 'traffic-locations__name';
+          var label = document.createElement('span');
+          label.className = 'traffic-locations__label';
+          label.textContent = locationRowName(entry);
+          name.appendChild(label);
+          if (locationSourcePills.has(entry.source)) {
+            var pill = document.createElement('span');
+            pill.className = 'traffic-locations__source';
+            pill.setAttribute('data-source', entry.source);
+            pill.textContent = locationSourcePills.get(entry.source);
+            if (entry.source === 'mixed_geo') {
+              pill.title = entry.source_counts.map(function(item) {
+                return geographySources.get(item.source) + ': ' + locationPageViews(item.visit_count);
+              }).join(' · ');
+            }
+            name.appendChild(pill);
+          }
+          nameCell.appendChild(name);
+          row.appendChild(nameCell);
+          [entry.unique_visitor_count, entry.visit_count].forEach(function(count) {
+            var cell = document.createElement('td');
+            cell.className = 'text-end';
+            cell.textContent = formatLocationCount(count);
+            row.appendChild(cell);
           });
-          locationsMap.appendChild(list);
+          body.appendChild(row);
+        }
+
+        /** Ranks areas in report order, then lists signals that have no map form. @param {LocationPoint[]} locations */
+        function renderLocationTable(locations) {
+          var table = document.createElement('table');
+          table.className = 'table table-sm table-borderless align-middle small mb-0 traffic-locations';
+          var caption = document.createElement('caption');
+          caption.className = 'visually-hidden';
+          caption.textContent = 'Locations';
+          table.appendChild(caption);
+          var head = document.createElement('thead');
+          var headRow = document.createElement('tr');
+          ['Location', 'Unique visitors', 'Page views'].forEach(function(title, index) {
+            var cell = document.createElement('th');
+            cell.scope = 'col';
+            if (index > 0) cell.className = 'text-end traffic-locations__count';
+            cell.textContent = title;
+            headRow.appendChild(cell);
+          });
+          head.appendChild(headRow);
+          table.appendChild(head);
+
+          var areas = locations.filter(function(entry) { return !locationContextSources.has(entry.source); });
+          var signals = locations.filter(function(entry) { return locationContextSources.has(entry.source); });
+          if (areas.length > 0) {
+            var areaBody = document.createElement('tbody');
+            areas.forEach(function(entry) { appendLocationTableRow(areaBody, entry); });
+            table.appendChild(areaBody);
+          }
+          if (signals.length > 0) {
+            var signalBody = document.createElement('tbody');
+            var groupRow = document.createElement('tr');
+            groupRow.className = 'traffic-locations__group';
+            var groupCell = document.createElement('th');
+            groupCell.scope = 'rowgroup';
+            groupCell.colSpan = 3;
+            groupCell.textContent = 'Not on the map';
+            groupRow.appendChild(groupCell);
+            signalBody.appendChild(groupRow);
+            signals.forEach(function(entry) { appendLocationTableRow(signalBody, entry); });
+            table.appendChild(signalBody);
+          }
+          var container = document.createElement('div');
+          container.className = 'px-2 pb-1';
+          container.appendChild(table);
+          locationsMap.appendChild(container);
         }
 
         /** @param {LocationsReport} report */
         function renderLocations(report) {
           if (!locationsMap) return;
           locationsMap.innerHTML = '';
-          if (report.locations.length === 0 && report.country_totals.length === 0
-            && report.points.length === 0 && !report.uses_ip_geolocation) {
+          var mappedCountries = report.country_totals.filter(function(entry) { return locationCountryPaths.has(entry.country); });
+          var hasMap = mappedCountries.length > 0 || report.points.length > 0;
+          if (!hasMap && report.locations.length === 0) {
             renderChartMessage(locationsMap, locationsPlaceholder);
             return;
           }
-
-          var mappedCountries = report.country_totals.filter(function(entry) { return locationCountryPaths.has(entry.country); });
-          if (mappedCountries.length > 0 || report.points.length > 0) {
+          if (hasMap) {
             var maximumCountryViews = Math.max(1, ...report.country_totals.map(function(entry) { return entry.visit_count; }));
             renderLocationMap(report.points, mappedCountries, maximumCountryViews);
           }
-
-          appendLocationList(report.locations.filter(function(entry) { return !locationContextSources.has(entry.source); }),
-            'Locations by area', function(entry) {
-              var sources = entry.source_counts.map(function(item) {
-                return geographySources.get(item.source) + ': ' + locationPageViews(item.visit_count);
-              });
-              return [entry.label, locationCountSummary(entry)].concat(sources).join(' · ');
-            });
-          appendLocationList(report.country_totals.filter(function(entry) { return !locationCountryPaths.has(entry.country); }),
-            'Countries without map outlines', function(entry) { return entry.label + ' · ' + locationCountSummary(entry); });
-          appendLocationList(report.locations.filter(function(entry) { return locationContextSources.has(entry.source); }),
-            'Location context', function(entry) {
-              var label = entry.label;
-              if (entry.source === 'timezone') label = 'Browser timezone: ' + entry.signal;
-              if (entry.source === 'locale') label = 'Browser language region: ' + label;
-              return label + ' · ' + locationCountSummary(entry);
-            });
+          if (report.locations.length > 0) renderLocationTable(report.locations);
 
           if (report.uses_ip_geolocation) {
             var attribution = document.createElement('a');
