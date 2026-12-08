@@ -210,7 +210,8 @@ type LocationRecord = LocationCounts & LocationArea & {
   source_counts: LocationSourceCount[];
 };
 
-export type LocationPoint = LocationRecord & { source: "edge_geo"; areas: LocationArea[] };
+// Trusted edge and mixed points carry the edge confidence. IP city estimates carry a confidence of 0.
+export type LocationPoint = LocationRecord & { source: "edge_geo" | "ip_geo" | "mixed_geo"; areas: LocationArea[] };
 
 export type LocationRow = LocationRecord & { source: LocationEvidenceSource | "mixed_geo" };
 
@@ -225,7 +226,7 @@ export type LocationDistribution = {
   limit: number;
   locations: LocationRow[];
   country_totals: LocationCountryTotal[];
-  edge_points: LocationPoint[];
+  points: LocationPoint[];
   uses_ip_geolocation: boolean;
 };
 

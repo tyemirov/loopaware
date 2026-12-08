@@ -468,16 +468,22 @@ function readLocationRecord<T extends LocationRow>(location: T, fieldName: strin
 }
 
 function readLocationPoint(point: LocationPoint): LocationPoint {
-  readLocationRecord(point, "edge_points");
-  if (point.source !== "edge_geo") throw invalidLocation("edge_points must use trusted edge geolocation.");
+  readLocationRecord(point, "points");
+  if (point.source !== "edge_geo" && point.source !== "ip_geo" && point.source !== "mixed_geo") {
+    throw invalidLocation("points must use trusted edge geolocation or IP city estimates.");
+  }
+  if (point.source_counts.length === 0) throw invalidLocation("points must count their sources.");
+  if (point.source === "ip_geo" ? point.confidence !== 0 || point.city.trim() === "" : point.confidence === 0) {
+    throw invalidLocation("IP city estimates must name a city without a confidence, and edge points must carry one.");
+  }
   const areaIdentities = new Set<string>();
-  for (const area of readLocationArray<LocationArea>(point.areas, "edge point areas")) {
+  for (const area of readLocationArray<LocationArea>(point.areas, "point areas")) {
     if (typeof area !== "object" || area === null || typeof area.country !== "string" ||
         !locationCountryCode.test(area.country) || typeof area.region !== "string") {
-      throw invalidLocation("Edge point areas must contain a country code and a region string.");
+      throw invalidLocation("Point areas must contain a country code and a region string.");
     }
     const identity = JSON.stringify([area.country, area.region]);
-    if (areaIdentities.has(identity)) throw invalidLocation("Edge point areas must be unique.");
+    if (areaIdentities.has(identity)) throw invalidLocation("Point areas must be unique.");
     areaIdentities.add(identity);
   }
   return point;
@@ -498,10 +504,10 @@ function readLocationDistribution(payload: unknown, siteID: string, interval: Tr
     }
     return total;
   });
-  const edgePoints = readLocationArray<LocationPoint>(report.edge_points, "edge_points").map(readLocationPoint);
-  const coordinates = new Set(edgePoints.map(point => JSON.stringify([point.latitude, point.longitude])));
-  if (coordinates.size !== edgePoints.length) throw invalidLocation("edge_points contains multiple points at the same coordinates.");
-  return { ...report, locations, country_totals: countryTotals, edge_points: edgePoints };
+  const points = readLocationArray<LocationPoint>(report.points, "points").map(readLocationPoint);
+  const coordinates = new Set(points.map(point => JSON.stringify([point.latitude, point.longitude])));
+  if (coordinates.size !== points.length) throw invalidLocation("points contains multiple points at the same coordinates.");
+  return { ...report, locations, country_totals: countryTotals, points };
 }
 
 function readCollection<T>(payload: object, fieldName: string): T[] {

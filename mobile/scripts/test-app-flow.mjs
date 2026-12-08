@@ -91,7 +91,7 @@ await scenario("mobile Locations follows counted point areas, API ties and unres
       locationRow({ label: "Unknown location", source: "unknown", signal: "missing_signal", country: "", region: "", visit_count: 1, unique_visitor_count: 0 }),
     ],
     country_totals: [{ country: "US", label: "United States", visit_count: 6, unique_visitor_count: 3 }],
-    edge_points: [
+    points: [
       edgePoint({ label: "Berkeley", ...california, latitude: 37.8715, longitude: -122.273, visit_count: 3, unique_visitor_count: 2, areas: [usOnly, california] }),
       edgePoint({ label: "Oakland", ...usOnly, latitude: 37.8044, longitude: -122.2712, visit_count: 1, unique_visitor_count: 1, areas: [california] }),
       edgePoint({ label: "Edge coordinates", country: "", region: "", latitude: 43.6532, longitude: -79.3832, visit_count: 4, unique_visitor_count: 3 }),
@@ -126,7 +126,7 @@ await scenario("mobile Locations follows counted point areas, API ties and unres
   });
 });
 
-await scenario("mobile Locations uses all country counts and selects the trusted point within a merged region", {
+await scenario("mobile Locations uses all country counts and selects trusted and IP-estimated points within a merged region", {
   initialSession: true, trafficProfile: "detailed", locationReport: { limit: 1, ...sharedLocationReport },
 }, async app => {
   await app.press("Traffic");
@@ -134,14 +134,36 @@ await scenario("mobile Locations uses all country counts and selects the trusted
   assert(map, "The complete country and point totals should render a map");
   assert.match(map.svg, /data-location-country="US" data-visit-count="5" data-unique-visitor-count="2"/);
   assert.match(map.svg, /data-location-country="CA" data-visit-count="1" data-unique-visitor-count="1"/);
-  assert.equal(app.mapMarkerSizes().length, 2);
+  assert.equal(app.mapMarkerSizes().length, 3);
   assert.match(app.text(), /California, United States\s+2 edge views · 2 IP-estimated views\s+2\s+4/);
   assert.match(app.text(), /United States\s+2\s+5/);
   assert.match(app.text(), /Canada\s+1\s+1/);
+  assert.match(app.text(), /Bubble size shows unique visitors at trusted edge locations and IP-estimated cities\. Cities from IP addresses are estimates\./);
+  assert.match(app.text(), /IP geolocation by DB-IP/);
   await app.press("Show San Francisco, California on map");
   assert(app.selected("Show San Francisco, California on map"));
   assert(app.expanded("Select California, United States location"));
+  assert.match(app.buttonText("Select California, United States location"), /San Francisco, California · edge confidence 95/);
   assert.equal(app.selected("Show Los Angeles, California on map"), false);
+  await app.press("Show Mountain View, California on map");
+  assert(app.selected("Show Mountain View, California on map"));
+  assert.match(app.buttonText("Select California, United States location"), /Mountain View, California · IP estimate/);
+  assert.doesNotMatch(app.buttonText("Select California, United States location"), /confidence/);
+  await app.press("Select California, United States location");
+  await app.press("Select California, United States location");
+  assert(app.selected("Show Mountain View, California on map"), "A selected area highlights its highest-ranked point");
+});
+
+await scenario("mobile Locations describes a point shared by edge and IP evidence", {
+  initialSession: true, trafficProfile: "detailed", locationReport: {
+    ...sharedLocationReport,
+    points: [{ ...sharedLocationReport.points[1], source: "mixed_geo", signal: "https://db-ip.com",
+      source_counts: [{ source: "edge_geo", visit_count: 1 }, { source: "ip_geo", visit_count: 2 }] }],
+  },
+}, async app => {
+  await app.press("Traffic");
+  await app.press("Show Los Angeles, California on map");
+  assert.match(app.buttonText("Select California, United States location"), /Los Angeles, California · edge and IP estimate · edge confidence 95/);
 });
 
 const moscowPoint = edgePoint({ label: "Moscow", country: "RU", region: "Moscow", latitude: 55.75, longitude: 37.62, visit_count: 3, unique_visitor_count: 3 });
@@ -155,7 +177,7 @@ await scenario("mobile Locations ranks regional rows and expands details from ma
       regionForPoint(londonPoint, "England, United Kingdom"),
       locationRow({ label: "Unknown location", source: "unknown", signal: "timezone_unknown", region: "", country: "", visit_count: 16, unique_visitor_count: 16 }),
     ],
-    edge_points: [moscowPoint, losAngelesPoint, londonPoint],
+    points: [moscowPoint, losAngelesPoint, londonPoint],
   },
 }, async app => {
   await app.press("Traffic");
@@ -198,7 +220,7 @@ for (const platform of /** @type {const} */ (["ios", "android"])) await scenario
       locationRow({ label: "New York, United States", source: "edge_geo", country: "US", region: "New York", latitude: 40.7, longitude: -74, visit_count: 12, unique_visitor_count: 8 }),
     ],
     country_totals: [{ label: "United States", country: "US", visit_count: 36, unique_visitor_count: 8 }],
-    edge_points: [locationPoints[0], edgePoint({ label: "Edge coordinates", country: "", region: "", latitude: 35, longitude: -130, visit_count: 2, unique_visitor_count: 1 })],
+    points: [locationPoints[0], edgePoint({ label: "Edge coordinates", country: "", region: "", latitude: 35, longitude: -130, visit_count: 2, unique_visitor_count: 1 })],
   },
 }, async app => {
   await app.press("Traffic");
@@ -275,7 +297,7 @@ const responsiveReport = {
     locationRow({ label: "California, United States", source: "edge_geo", country: "US", region: "California", visit_count: 49, unique_visitor_count: 27 }),
     regionForPoint(newYorkPoint, "New York, United States"),
   ],
-  edge_points: [
+  points: [
     losAngelesPoint,
     edgePoint({ label: "San Francisco", country: "US", region: "California", latitude: 37.77, longitude: -122.42, visit_count: 12, unique_visitor_count: 8 }),
     newYorkPoint,
@@ -340,7 +362,7 @@ await scenario("invalid location metadata shows an API error without rendering t
 for (const platform of /** @type {const} */ (['ios', 'android'])) await scenario(`location world map renders unique visitors and follows themes on ${platform}`, {
   initialSession: true, trafficProfile: 'detailed', platform, fontScale: 2, locationReport: {
     locations: [regionForPoint(locationPoints[0], "California, United States"), regionForPoint(locationPoints[1], "England, United Kingdom"), regionForPoint(locationPoints[2], "Tokyo, Japan")],
-    edge_points: locationPoints,
+    points: locationPoints,
     country_totals: [
       { label: "United Kingdom", country: "GB", visit_count: 20, unique_visitor_count: 2 },
       { label: "United States", country: "US", visit_count: 12, unique_visitor_count: 8 },
@@ -1463,7 +1485,7 @@ async function scenario(name, options, check) {
             : point ? [regionForPoint(point, "California, United States")] : [];
           payload = { site_id: path.split("/")[3], interval, limit: 10, locations,
             country_totals: point ? [{ country: point.country, label: "United States", visit_count: visitCount, unique_visitor_count: visitCount }] : [],
-            edge_points: point ? [point] : [], uses_ip_geolocation: false, ...options.locationReport,
+            points: point ? [point] : [], uses_ip_geolocation: false, ...options.locationReport,
           };
         } else if (options.trafficProfile === "detailed" && /\/visits\/(attribution|engagement|devices)$/.test(path)) {
           payload = {
