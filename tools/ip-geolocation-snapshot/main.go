@@ -1,13 +1,17 @@
-// The ip-geolocation-snapshot command projects a DB-IP City Lite database to country and region.
+// The ip-geolocation-snapshot command projects a DB-IP City Lite database to a gzip-compressed
+// country, region, and city snapshot.
 package main
 
 import (
+	"compress/gzip"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/MarkoPoloResearchLab/loopaware/internal/ipgeo"
 	"github.com/maxmind/mmdbwriter"
@@ -17,7 +21,9 @@ import (
 
 const (
 	sourceDatabaseType  = "DBIP-City-Lite"
-	snapshotDescription = "Country and region fields derived from DB-IP IP to City Lite (" + ipgeo.AttributionURL + "), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+	snapshotDescription = "Country, region, city, and city coordinate fields derived from DB-IP IP to City Lite (" + ipgeo.AttributionURL + "), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)."
+	// City records exceed the address space of 24-bit search tree records.
+	snapshotRecordSize = 28
 )
 
 type englishName struct {
@@ -25,6 +31,13 @@ type englishName struct {
 }
 
 type networkLocation struct {
+	City struct {
+		Names englishName `maxminddb:"names"`
+	} `maxminddb:"city"`
+	Location *struct {
+		Latitude  float64 `maxminddb:"latitude"`
+		Longitude float64 `maxminddb:"longitude"`
+	} `maxminddb:"location"`
 	Country struct {
 		Code  string      `maxminddb:"iso_code"`
 		Names englishName `maxminddb:"names"`
@@ -36,7 +49,7 @@ type networkLocation struct {
 
 func main() {
 	sourcePath := flag.String("source", "", "path to the decompressed DB-IP City Lite MMDB")
-	outputPath := flag.String("output", "", "path to the derived MMDB")
+	outputPath := flag.String("output", "", "path to the derived gzip-compressed MMDB")
 	flag.Parse()
 	if *sourcePath == "" || *outputPath == "" || flag.NArg() != 0 {
 		flag.Usage()
@@ -55,15 +68,23 @@ func generateSnapshot(sourcePath, outputPath string) error {
 	}
 	defer source.Close()
 
-	output, err := os.CreateTemp(filepath.Dir(outputPath), ".geolocation-*.mmdb")
+	output, err := os.CreateTemp(filepath.Dir(outputPath), ".geolocation-*.mmdb.gz")
 	if err != nil {
 		return fmt.Errorf("create snapshot next to %q: %w", outputPath, err)
 	}
 	defer os.Remove(output.Name())
-	buildErr := buildSnapshot(source, output)
+	compressor, err := gzip.NewWriterLevel(output, gzip.BestCompression)
+	if err != nil {
+		return fmt.Errorf("compress snapshot for %q: %w", outputPath, err)
+	}
+	buildErr := buildSnapshot(source, compressor)
+	compressErr := compressor.Close()
 	closeErr := output.Close()
 	if buildErr != nil {
 		return fmt.Errorf("generate snapshot from %q: %w", sourcePath, buildErr)
+	}
+	if compressErr != nil {
+		return fmt.Errorf("compress snapshot for %q: %w", outputPath, compressErr)
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close snapshot for %q: %w", outputPath, closeErr)
@@ -90,7 +111,7 @@ func buildSnapshot(source *maxminddb.Reader, output io.Writer) error {
 		IncludeReservedNetworks: true,
 		IPVersion:               6,
 		Languages:               []string{"en"},
-		RecordSize:              24,
+		RecordSize:              snapshotRecordSize,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize snapshot tree: %w", err)
@@ -113,6 +134,19 @@ func buildSnapshot(source *maxminddb.Reader, output io.Writer) error {
 		if len(location.Subdivisions) > 0 && location.Subdivisions[0].Names.English != "" {
 			record["subdivisions"] = mmdbtype.Slice{
 				mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String(location.Subdivisions[0].Names.English)}},
+			}
+		}
+		// A city point needs both its name and coordinates. Partial city data keeps only the area.
+		city := strings.TrimSpace(location.City.Names.English)
+		if city != "" && location.Location != nil {
+			// The positive range test also rejects NaN.
+			if !(math.Abs(location.Location.Latitude) <= 90 && math.Abs(location.Location.Longitude) <= 180) {
+				return fmt.Errorf("source prefix %s has invalid city coordinates", result.Prefix())
+			}
+			record["city"] = mmdbtype.Map{"names": mmdbtype.Map{"en": mmdbtype.String(city)}}
+			record["location"] = mmdbtype.Map{
+				"latitude":  mmdbtype.Float64(location.Location.Latitude),
+				"longitude": mmdbtype.Float64(location.Location.Longitude),
 			}
 		}
 		prefix := result.Prefix()

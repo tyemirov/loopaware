@@ -124,7 +124,7 @@ const basePayloads = {
   },
   "/api/sites/site-1/visits/locations": {
     site_id: site.id, interval: "30days", limit: 10,
-    locations: [], country_totals: [], edge_points: [], uses_ip_geolocation: false,
+    locations: [], country_totals: [], points: [], uses_ip_geolocation: false,
   },
   "/api/sites/site-1/sentry/issues": { site_id: site.id, issues: null },
   "/api/sites/site-1/mobile-apps": { site_id: site.id, mobile_apps: null },
@@ -366,29 +366,35 @@ const locationClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({ .
 assert.deepEqual((await locationClient.siteDashboard(site, "30days")).locations, validLocationReport);
 
 const unresolvedEdgePoint = { ...londonEdgePoint, label: "Edge coordinates", signal: "cloudflare", country: "", latitude: 43.6532, longitude: -79.3832, areas: [] };
-const reportWithPointAreas = { ...validLocationReport, country_totals: [londonCountry], edge_points: [londonEdgePoint, unresolvedEdgePoint], locations: [] };
+const ipCityPoint = sharedLocationReport.points.find((/** @type {{source: string}} */ point) => point.source === "ip_geo");
+const mixedPoint = { ...londonEdgePoint, source: "mixed_geo", latitude: 53.4808, longitude: -2.2426, source_counts: [{ source: "edge_geo", visit_count: 2 }, { source: "ip_geo", visit_count: 3 }] };
+const reportWithPointAreas = { ...validLocationReport, country_totals: [londonCountry], points: [londonEdgePoint, unresolvedEdgePoint, ipCityPoint, mixedPoint], locations: [] };
 const pointAreasClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: reportWithPointAreas }));
 assert.deepEqual((await pointAreasClient.siteDashboard(site, "30days")).locations, reportWithPointAreas);
 
 for (const areas of [undefined, null, {}, [null], [{ country: "GBR", region: "England" }], [{ country: "GB" }],
   [{ country: "GB", region: 1 }], [england, england],
 ]) {
-  const payload = { ...reportWithPointAreas, edge_points: [{ ...londonEdgePoint, areas }] };
+  const payload = { ...reportWithPointAreas, points: [{ ...londonEdgePoint, areas }] };
   const client = new LoopAwareApiClient(runtimeConfig(), createFetcher({ ...basePayloads, [locationPath]: payload }));
   await assert.rejects(client.siteDashboard(site, "30days"), /invalid location report.*areas/, `Expected rejection of point areas ${JSON.stringify(areas)}`);
 }
 
 const coincidentPoints = [londonEdgePoint, { ...londonEdgePoint, label: "Westminster", city: "Westminster", areas: [{ country: "GB", region: "" }] }];
 const duplicatePointClient = new LoopAwareApiClient(runtimeConfig(), createFetcher({
-  ...basePayloads, [locationPath]: { ...reportWithPointAreas, edge_points: coincidentPoints },
+  ...basePayloads, [locationPath]: { ...reportWithPointAreas, points: coincidentPoints },
 }));
 await assert.rejects(duplicatePointClient.siteDashboard(site, "30days"), /invalid location report.*same coordinates/);
 
-for (const invalidReport of [null, { locations: null }, { country_totals: null }, { country_totals: undefined }, { edge_points: null }, { edge_points: {} },
+for (const invalidReport of [null, { locations: null }, { country_totals: null }, { country_totals: undefined }, { points: null }, { points: {} },
+  { points: undefined, edge_points: sharedLocationReport.points },
   { uses_ip_geolocation: undefined }, { uses_ip_geolocation: "false" },
   { country_totals: [{ ...londonCountry, country: "GBR" }] }, { country_totals: [{ ...londonCountry, label: "" }] },
   { country_totals: [{ ...londonCountry, unique_visitor_count: -1 }] },
-  { edge_points: [validLocation] }, { edge_points: [{ ...londonEdgePoint, latitude: 91 }] },
+  { points: [validLocation] }, { points: [{ ...londonEdgePoint, latitude: 91 }] },
+  { points: [{ ...ipCityPoint, confidence: 60 }] }, { points: [{ ...ipCityPoint, city: "" }] },
+  { points: [{ ...londonEdgePoint, confidence: 0 }] }, { points: [{ ...mixedPoint, confidence: 0 }] },
+  { points: [{ ...londonEdgePoint, source_counts: [] }] }, { points: [{ ...londonEdgePoint, source: "timezone" }] },
   ...[{ latitude: null }, { latitude: "51" }, { latitude: 91 }, { latitude: -91 }, { longitude: 181 }, { longitude: -181 }, { longitude: null }, { label: null }, { source: null }, { source: 7 }, { source: "session" }, { signal: null }, { country: null }, { region: null }, { city: null }, { confidence: null }, { confidence: "60" }, { confidence: -1 }, { confidence: 101 }, { source_counts: undefined }, { source_counts: null }, { source_counts: [{}] }, { source_counts: [{ source: "mixed_geo", visit_count: 5 }] }, { source_counts: [{ source: "timezone", visit_count: -1 }] }]
     .map(change => ({ locations: [{ ...validLocation, ...change }] })),
 ]) {

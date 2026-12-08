@@ -956,7 +956,7 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionGroupsByTimezoneSigna
 	require.Zero(testingT, results[0].Latitude)
 	require.Zero(testingT, results[0].Longitude)
 	require.Empty(testingT, report.CountryTotals)
-	require.Empty(testingT, report.EdgePoints)
+	require.Empty(testingT, report.Points)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionExcludesBots(testingT *testing.T) {
@@ -978,7 +978,7 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionExcludesBots(testingT
 	require.NoError(testingT, err)
 	require.Empty(testingT, report.Locations)
 	require.Empty(testingT, report.CountryTotals)
-	require.Empty(testingT, report.EdgePoints)
+	require.Empty(testingT, report.Points)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionFallsBackToLocaleSignal(testingT *testing.T) {
@@ -1004,7 +1004,7 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionFallsBackToLocaleSign
 	require.Equal(testingT, "US", results[0].Signal)
 	require.Equal(testingT, int64(1), results[0].VisitCount)
 	require.Empty(testingT, report.CountryTotals)
-	require.Empty(testingT, report.EdgePoints)
+	require.Empty(testingT, report.Points)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(testingT *testing.T) {
@@ -1036,14 +1036,14 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionPrefersEdgeGeoSignal(
 		Country: "US", Region: "California", VisitCount: 1, SourceCounts: sources,
 	}}, report.Locations)
 	require.Equal(testingT, []LocationCountryTotal{{Country: "US", Label: "United States", VisitCount: 1}}, report.CountryTotals)
-	require.Equal(testingT, []LocationEdgePointStat{{
+	require.Equal(testingT, []LocationMapPointStat{{
 		LocationDistributionStat: LocationDistributionStat{
 			Label: "San Francisco, California", Source: locationSourceEdgeGeo, Signal: "cloudflare:US:CA:San Francisco",
 			Country: "US", Region: "California", City: "San Francisco", Latitude: 37.7749, Longitude: -122.4194,
 			Confidence: locationConfidenceEdgeExact, VisitCount: 1, SourceCounts: sources,
 		},
 		Areas: []LocationArea{{Country: "US", Region: "California"}},
-	}}, report.EdgePoints)
+	}}, report.Points)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionKeepsUnmappedCountryOnlyEdgeGeoSignal(testingT *testing.T) {
@@ -1073,7 +1073,7 @@ func TestDatabaseSiteStatisticsProviderLocationDistributionKeepsUnmappedCountryO
 		SourceCounts: []LocationSourceCount{{Source: locationSourceEdgeGeo, VisitCount: 2}},
 	}}, report.Locations)
 	require.Equal(testingT, []LocationCountryTotal{{Country: "ES", Label: "Spain", VisitCount: 2}}, report.CountryTotals)
-	require.Empty(testingT, report.EdgePoints)
+	require.Empty(testingT, report.Points)
 }
 
 func TestDatabaseSiteStatisticsProviderLocationDistributionCountsUnknownSignal(testingT *testing.T) {

@@ -4082,6 +4082,12 @@ Pull request delivery remains separate.
 
 ## Improvements
 
+- [x] [I081] (P1) {F028,B189} Show city-level IP estimates on the location maps.
+  Evidence: The location maps shade only countries for most traffic. F028 projects the DB-IP IP to City Lite source to country and first-level region, so the bundled snapshot discards the city names and coordinates of the source. Before F028, map points came from browser time zones placed at each zone's reference city, so all visitors on `America/New_York` appeared at New York.
+  Requirements: Keep the English city name and coordinates of each DB-IP network in the bundled snapshot. Add a map point for each IP-estimated city that agrees with the counted area, labeled as an IP estimate. Keep trusted edge coordinates as the preferred point source. Show city-level IP estimates in web, mobile, the traffic export location label, the privacy page, and the documentation.
+  Validation: Unit and HTTP tests cover city lookups, point aggregation, and area agreement. Browser and mobile app-flow tests cover IP city points and their labels.
+  Resolution: The bundled snapshot is now the gzip-compressed `configs/geoip/dbip-city.mmdb.gz` (`DBIP-City`) with English city names and coordinates; the loader verifies it at startup within a 512 MiB size limit. One resolver feeds the location report, recent visits, and the CSV export. The locations API replaced `edge_points` with `points`. A visit without trusted edge coordinates adds an `ip_geo` city point when the estimate agrees with the counted country, region, and any edge city; point confidence averages edge observations only. Web and mobile label IP points as estimates, and web map labels no longer overlap. Privacy, resource, API, dashboard, setup, and snapshot documents describe city estimates.
+
 - [ ] [I080] (P2) Put sign-in in the public landing hero.
   Evidence: The hero buttons on `/` and `/login` are View licensing and Explore resources. The closing call to action reads Use the header sign-in. The page shows no image of the dashboard.
   Requirements: Put the shared Google sign-in action in the hero with one line about the next step. Add a current dashboard screenshot and a widget example. Shorten the headline to one promise, and keep the four collectors as the second section.

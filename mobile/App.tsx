@@ -894,8 +894,16 @@ function locationContextNote({ source }: LocationRow): string {
   return "";
 }
 
+function locationPointEvidence(point: LocationPoint): string {
+  switch (point.source) {
+    case "edge_geo": return `edge confidence ${point.confidence}`;
+    case "ip_geo": return "IP estimate";
+    case "mixed_geo": return `edge and IP estimate · edge confidence ${point.confidence}`;
+  }
+}
+
 function locationRowDetail(location: LocationRow, point?: LocationPoint): string {
-  if (point) return `${point.label} · edge confidence ${point.confidence}`;
+  if (point) return `${point.label} · ${locationPointEvidence(point)}`;
   switch (location.source) {
     case "edge_geo": return "Reported by the trusted edge.";
     case "ip_geo": return location.region ? "Region estimated from public IP." : "Country estimated from public IP.";
@@ -954,14 +962,15 @@ function LocationTableValues({ label, counts, note }: { label: string; counts: L
 
 function LocationBreakdown({ report }: { report: LocationDistribution }) {
   const { colors, styles } = useAppStyles();
-  const { locations, country_totals: countries, edge_points: edgePoints, uses_ip_geolocation: usesIPGeolocation } = report;
+  const { locations, country_totals: countries, points, uses_ip_geolocation: usesIPGeolocation } = report;
   const rankedRows = useMemo(() => [...locations].sort((a, b) =>
     Number(isGeographicLocation(b)) - Number(isGeographicLocation(a)) ||
     b.unique_visitor_count - a.unique_visitor_count || b.visit_count - a.visit_count), [locations]);
-  const markers = useMemo(() => locationMapMarkers(edgePoints), [edgePoints]);
+  const markers = useMemo(() => locationMapMarkers(points), [points]);
   const [selection, setSelection] = useState<LocationSelection | null>(null);
   const [frameWidth, setFrameWidth] = useState<number | null>(null);
   const requestedRow = selection?.kind === "row" ? locations.find(location => locationRowIdentity(location) === selection.id) : undefined;
+  // A selected area highlights its highest-ranked point; the report lists points in rank order.
   const selectedMarker = markers.find(({ location }) => {
     if (selection?.kind === "point") return locationPointIdentity(location) === selection.id;
     return requestedRow !== undefined && isGeographicLocation(requestedRow) && pointHasArea(location, requestedRow);
@@ -975,6 +984,9 @@ function LocationBreakdown({ report }: { report: LocationDistribution }) {
   const mapFailed = image !== null && failedImage === image;
 
   const hasCounts = locations.length > 0 || countries.length > 0;
+  const locationMapCaption = points.some(point => point.source !== "edge_geo")
+    ? "Country shading shows page views. Bubble size shows unique visitors at trusted edge locations and IP-estimated cities. Cities from IP addresses are estimates."
+    : "Country shading shows page views. Bubble size shows unique visitors at trusted edge locations.";
 
   function selectMarker(marker: typeof markers[number], event: GestureResponderEvent) {
     const touch = event?.nativeEvent;
@@ -1018,7 +1030,7 @@ function LocationBreakdown({ report }: { report: LocationDistribution }) {
       <View testID="location-map-frame" style={styles.locationMapFrame}
         onLayout={event => setFrameWidth(event.nativeEvent.layout.width)}>
         <View testID="location-map-canvas" style={[styles.locationMapCanvas, canvasWidth === null ? null : { width: canvasWidth }]}>
-          <FaviconImage source={{ uri: image }} contentFit="contain" accessible accessibilityLabel="Visitor location map. Country shading shows page views. Bubble size shows unique visitors at trusted edge locations."
+          <FaviconImage source={{ uri: image }} contentFit="contain" accessible accessibilityLabel={`Visitor location map. ${locationMapCaption}`}
             style={{ width: "100%", aspectRatio: locationMapWidth / locationMapHeight, borderRadius: 12 }}
             onError={() => setFailedImage(image)} onLoad={() => setFailedImage(current => current === image ? null : current)} />
           {!mapFailed && markers.map(marker => (
@@ -1033,9 +1045,9 @@ function LocationBreakdown({ report }: { report: LocationDistribution }) {
       </View>
       {mapFailed
         ? <EmptyInline text={hasCounts ? "Location map image unavailable. Location counts appear below." : "Location map image unavailable."} />
-        : <Text style={styles.locationMetadata}>Country shading shows page views. Bubble size shows unique visitors at trusted edge locations.</Text>}
+        : <Text style={styles.locationMetadata}>{locationMapCaption}</Text>}
     </> : null}
-    {!hasCounts && edgePoints.length === 0 ? <EmptyInline text="No location data yet." /> : null}
+    {!hasCounts && points.length === 0 ? <EmptyInline text="No location data yet." /> : null}
     {usesIPGeolocation ? <LocationAttribution /> : null}
     {rankedRows.length > 0 ? <View>
       <LocationTableHeading title="Location" />

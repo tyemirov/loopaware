@@ -1306,7 +1306,7 @@ test.describe("admin api visit stats", () => {
     expect(locationCounts["timezone:Asia/Tokyo:Tokyo"]).toBeUndefined();
     expect(payload.locations.every((entry) => entry.latitude === 0 && entry.longitude === 0)).toBe(true);
     expect(payload.country_totals).toEqual([]);
-    expect(payload.edge_points).toEqual([]);
+    expect(payload.points).toEqual([]);
     expect(payload.uses_ip_geolocation).toBe(false);
   });
 
