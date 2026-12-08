@@ -211,7 +211,8 @@ test('traffic graphics render selected-site trends and breakdowns', async ({ pag
   await expect(page.locator('#device-types-chart .device-row[aria-label="mobile 1 visits"]')).toBeVisible();
   await expect(page.locator('#device-types-chart .device-row[aria-label="mobile 1 visits"] .device-row__icon svg')).toBeVisible();
   const locationsPanel = page.locator('#locations-map');
-  await expect(locationsPanel).toContainText('Browser timezone: America/New_York · 1 unique visitor · 2 page views');
+  await expect(locationsPanel.getByRole('table', { name: 'Locations' }).locator('tbody tr'))
+    .toHaveText(['Not on the map', /^America\/New_York\s*Browser time zone\s*12$/]);
   await expect(locationsPanel.locator('svg')).toHaveCount(0);
 });
 
@@ -877,8 +878,8 @@ test('location map separates browser language from visitor locations', async ({ 
   await openDashboard(page, config, adminUser);
   await selectSite(page, site.id);
   await page.locator('#dashboard-section-tab-traffic').click();
-  await expect(page.locator('#locations-map')).toContainText('Browser language region: United States');
-  await expect(page.locator('#locations-map')).toContainText('1 unique visitor');
+  const table = page.locator('#locations-map').getByRole('table', { name: 'Locations' });
+  await expect(table.locator('tbody tr')).toHaveText(['Not on the map', /^United States\s*Browser language\s*11$/]);
   await expect(page.locator('#locations-map svg')).toHaveCount(0);
 });
 
@@ -902,7 +903,8 @@ test('location map ignores caller-supplied edge geo metadata', async ({ page }) 
   await page.locator('#dashboard-section-tab-traffic').click();
 
   const locationsPanel = page.locator('#locations-map');
-  await expect(locationsPanel).toContainText('Browser timezone: Europe/London · 1 unique visitor · 1 page view');
+  await expect(locationsPanel.getByRole('table', { name: 'Locations' }).locator('tbody tr'))
+    .toHaveText(['Not on the map', /^Europe\/London\s*Browser time zone\s*11$/]);
   await expect(locationsPanel).not.toContainText('San Francisco');
   await expect(locationsPanel.locator('svg')).toHaveCount(0);
 });

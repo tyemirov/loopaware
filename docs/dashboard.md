@@ -143,12 +143,12 @@ Aggregate sites show daily request counts. Their unique visitor, engagement, dev
 ## Location maps
 
 Web and mobile use the same Natural Earth world geography and equirectangular projection.
-Country shading shows all geographic page views in the selected interval, including areas outside the ranked list.
+Country shading shows all geographic page views in the selected interval, including areas outside the ranked rows.
 Point bubbles group visits with the same coordinates. A point comes from trusted edge coordinates or from a city estimate in the local IP database. Mobile sizes these bubbles by unique visitors and labels the selected point. Web sizes them by page views. It labels a point only when the label fits near its bubble without overlapping another label.
 Point details identify the evidence. Trusted edge points show their confidence. IP city points show `IP estimate` and no confidence. A point with both sources shows the trusted edge confidence.
-Countries without an outline appear with their counts.
-
-The ranked rows group compatible country and region evidence, with page views listed for each source.
+The ranked rows group compatible country and region evidence.
+On web, the Locations table below the map lists the ranked areas with unique visitors and page views. A pill marks the evidence of each area: `Edge`, `IP estimate`, or `Edge + IP`. The `Edge + IP` pill shows the page views of each source on hover. Browser language, browser time zone, local network, and unknown location rows appear under `Not on the map`. Without a mapped country or point, the table appears without the map. `No location data yet.` appears when the report has no rows, countries, or points.
+Mobile lists the page views of each source with the row. Countries without an outline appear with their counts.
 On mobile, the table ranks areas by unique visitors, then by page views. Select an area to expand its source details and highlight its highest-ranked point when available. Selecting a point that belongs to several areas expands the highest-ranked associated row in the table.
 Tap the selected area again to collapse its details. Browser and network context appears below the geographic rows. Trusted points with an unresolved country have their own context row.
 The mobile map fits the available width up to 720 points. Location selection remains after rotation.
