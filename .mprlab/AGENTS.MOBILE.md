@@ -127,11 +127,11 @@ Apply this section to modal editors in every interface style.
 
 - [ ] Boundary payloads are validated once and converted to domain values.
 - [ ] Screens render validated state and emit explicit intent.
+- [ ] Screens follow the interface style that root `AGENTS.md` declares. Screens that use the `native` interface style use platform navigation, toolbars, and standard controls instead of custom copies.
+- [ ] Every dismissal of a modal editor saves its edits, except in an editor that another application owns. Unit tests cover each close outcome and dismissal path.
 - [ ] Secrets use platform secure storage only.
 - [ ] Platform-specific code is isolated in named adapters.
 - [ ] iOS and Android differences are explicit and tested or documented.
 - [ ] Native/generated files were changed only through documented ownership paths.
 - [ ] Store publication uses the accepted platform build.
 - [ ] Repo-native mobile validation passed or blockers are documented.
-- [ ] Screens follow the interface style that root `AGENTS.md` declares. Screens that use the `native` interface style use platform navigation, toolbars, and standard controls instead of custom copies.
-- [ ] Every dismissal of a modal editor saves its edits, except in an editor that another application owns. Unit tests cover each close outcome and dismissal path.
