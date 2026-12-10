@@ -12,10 +12,7 @@ allow_insecure_http: true
 account_management:
   enabled: true
   email_delivery:
-    server_address: la-pinguin:50051
     api_key: integration-console-pinguin-key
-    connection_timeout_seconds: 3
-    operation_timeout_seconds: 5
     email_verification_url: http://localhost:8090/app/verify
     password_reset_url: http://localhost:8090/app/reset
     password_link_url: http://localhost:8090/app/link
