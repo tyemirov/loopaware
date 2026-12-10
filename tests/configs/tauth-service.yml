@@ -8,3 +8,8 @@ server:
   cors_allowed_origin_exceptions:
     - https://accounts.google.com
   enable_tenant_header_override: false
+
+email_delivery:
+  server_address: la-pinguin:50051
+  connection_timeout_seconds: 3
+  operation_timeout_seconds: 5

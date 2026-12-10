@@ -26,6 +26,7 @@ Obey root `AGENTS.md`, `.mprlab/POLICY.md`, and `.mprlab/AGENTS.MOBILE.md`.
 
 - Keep screens thin. Put API transport, auth sessions, purchases, storage, and native capabilities in explicit adapters or hooks.
 - Backend clients parse and validate responses before UI state sees them.
+- For screens that use the `native` interface style, use a native-stack navigator, such as `@react-navigation/native-stack` or the Expo Router `Stack`, so that screen headers are platform navigation bars, as `.mprlab/AGENTS.MOBILE.md` requires. Do not draw those headers in JavaScript.
 - Keep navigation route names, deep-link paths, storage keys, purchase product IDs, entitlement names, and event names in constants.
 - Use TypeScript or checked JavaScript consistently with the repo's current setup.
 - Do not use boolean flags that switch unrelated workflow behavior. Prefer named commands or closed action objects.
